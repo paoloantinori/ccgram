@@ -36,6 +36,7 @@ _YOLO_FLAGS: dict[str, str] = {
     "antigravity": "--dangerously-skip-permissions",
     "claude": "--dangerously-skip-permissions",
     "zai": "--dangerously-skip-permissions",
+    "fable": "--dangerously-skip-permissions",
     "codex": "--dangerously-bypass-approvals-and-sandbox",
     "gemini": "--yolo",
 }
@@ -135,6 +136,9 @@ def _ensure_registered() -> None:
     # Lazy: fork-only zai variant (claude wrapper, mirrored config dir)
     from ccgram.providers.zai import ZaiProvider
 
+    # Lazy: fork-only fable variant (claude wrapper, real-API config dir)
+    from ccgram.providers.fable import FableProvider
+
     registry.register("antigravity", AntigravityProvider)
     registry.register("claude", ClaudeProvider)
     registry.register("codex", CodexProvider)
@@ -142,6 +146,7 @@ def _ensure_registered() -> None:
     registry.register("pi", PiProvider)
     registry.register("shell", ShellProvider)
     registry.register("zai", ZaiProvider)
+    registry.register("fable", FableProvider)
     _registered = True
 
 
@@ -254,7 +259,8 @@ def detect_provider_from_command(pane_current_command: str) -> str:
     # Match basename only (first token) to avoid false positives
     # from paths like /home/claude/bin/vim
     basename = os.path.basename(cmd.split()[0])
-    for name in ("antigravity", "claude", "codex", "gemini", "pi", "zai"):
+    for name in ("antigravity", "claude", "codex", "gemini", "pi", "zai",
+                 "fable"):
         if (
             basename == name
             or (name == "antigravity" and basename == "agy")

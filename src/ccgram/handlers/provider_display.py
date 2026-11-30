@@ -3,6 +3,7 @@
 PROVIDER_LABELS = {
     "claude": "Claude",
     "zai": "Zai",
+    "fable": "Fable",
     "codex": "Codex",
     "gemini": "Gemini",
     "pi": "Pi",
@@ -12,9 +13,10 @@ PROVIDER_LABELS = {
 PROVIDER_SEPARATOR = " · "
 
 # Claude-variant sessions (tracked as claude because hooks and transcripts
-# share the Claude Code schema) live under the zai mirrored config root on
+# share the Claude Code schema) live under a mirrored config root on
 # every machine; their topics must still show the variant, not "Claude".
 ZAI_TRANSCRIPT_MARKER = ".cc-mirror/zai/"
+FABLE_TRANSCRIPT_MARKER = ".cc-mirror/fable/"
 
 
 def provider_label(name: str, *, compact: bool = False) -> str:
@@ -24,7 +26,8 @@ def provider_label(name: str, *, compact: bool = False) -> str:
 
 
 def display_variant(provider: str, transcript_path: str | None) -> str:
-    """Resolve the topic-label provider, promoting tracked-claude zai windows.
+    """Resolve the topic-label provider, promoting tracked-claude variant
+    windows (zai, fable).
 
     Launch-time detection deliberately maps every Claude Code wrapper to
     ``claude``; only naming needs the variant, and only the persisted
@@ -33,8 +36,11 @@ def display_variant(provider: str, transcript_path: str | None) -> str:
     """
     if provider != "claude" or not transcript_path:
         return provider
-    if ZAI_TRANSCRIPT_MARKER in transcript_path.replace("\\", "/").lower():
+    lowered = transcript_path.replace("\\", "/").lower()
+    if ZAI_TRANSCRIPT_MARKER in lowered:
         return "zai"
+    if FABLE_TRANSCRIPT_MARKER in lowered:
+        return "fable"
     return provider
 
 

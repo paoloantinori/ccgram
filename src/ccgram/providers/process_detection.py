@@ -46,7 +46,7 @@ _WRAPPER_TOKENS = frozenset(
 # Basename → provider name.  Checked via exact match and prefix (``claude-*``).
 _PROVIDER_BASENAMES: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset({"antigravity", "agy"}), "antigravity"),
-    (frozenset({"claude", "ce", "cc-mirror", "zai"}), "claude"),
+    (frozenset({"claude", "ce", "cc-mirror", "zai", "fable"}), "claude"),
     (frozenset({"codex"}), "codex"),
     (frozenset({"gemini"}), "gemini"),
     (frozenset({"pi"}), "pi"),

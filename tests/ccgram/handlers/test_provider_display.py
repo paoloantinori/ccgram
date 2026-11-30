@@ -30,9 +30,31 @@ class TestDisplayVariant:
         assert display_variant("codex", ZAI) == "codex"
 
 
+class TestFableDisplayVariant:
+    FABLE = "/home/pantinor/.cc-mirror/fable/config/projects/p/s.jsonl"
+    FABLE_MAC = "/Users/pantinor/.cc-mirror/fable/config/projects/p/s.jsonl"
+
+    def test_fable_transcript_root_promotes_claude_to_fable(self):
+        assert display_variant("claude", self.FABLE) == "fable"
+
+    def test_fable_marker_matches_on_the_mac_root_and_case(self):
+        assert display_variant("claude", self.FABLE_MAC) == "fable"
+        assert display_variant("claude", self.FABLE.upper()) == "fable"
+
+    def test_fable_marker_does_not_hijack_zai_or_plain_claude(self):
+        assert display_variant("claude", ZAI) == "zai"
+        assert display_variant("claude", CLAUDE) == "claude"
+
+
 class TestProviderTopicName:
     def test_zai_window_gets_zai_prefix(self):
         assert provider_topic_name("antiwire", "claude", ZAI) == "Zai · antiwire"
+
+    def test_fable_window_gets_fable_prefix(self):
+        assert (
+            provider_topic_name("antiwire", "claude", TestFableDisplayVariant.FABLE)
+            == "Fable · antiwire"
+        )
 
     def test_legacy_claude_prefix_converges_to_zai(self):
         assert (
