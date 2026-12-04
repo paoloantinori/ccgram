@@ -49,6 +49,8 @@ from .topic_orchestration import (
     handle_new_window,
 )
 from .window_callbacks import handle_window_callback
+from .orphan_sweeper import sweep_orphan_topics
+from .topic_ledger_handler import observe_topic_ledger
 
 __all__ = [
     "BROWSE_DIRS_KEY",
@@ -79,7 +81,9 @@ __all__ = [
     "handle_new_window",
     "handle_window_callback",
     "new_command",
+    "observe_topic_ledger",
     "probe_topic_existence",
+    "sweep_orphan_topics",
     "prune_stale_state",
     "topic_closed_handler",
     "topic_edited_handler",

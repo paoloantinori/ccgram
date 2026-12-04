@@ -123,7 +123,7 @@ class TestRunPeriodicTasks:
             await run_periodic_tasks(client, [], timers, MagicMock())
 
         tasks.cleanup.assert_awaited_once_with(
-            client, exclude_reasons=frozenset({"dead_session"})
+            client, exclude_reasons=frozenset({"dead_session", "orphan_ledger"})
         )
 
     async def test_recovery_rate_limit_defers_other_telegram_maintenance(self):

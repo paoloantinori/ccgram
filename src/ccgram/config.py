@@ -369,6 +369,15 @@ class Config:
         self.autodelete_dead_topics: bool = os.getenv(
             "CCGRAM_AUTODELETE_DEAD_TOPICS", "true"
         ).strip().lower() not in ("0", "false", "no", "off")
+        self.orphan_ledger_enabled: bool = os.getenv(
+            "CCGRAM_ORPHAN_LEDGER", "true"
+        ).strip().lower() not in ("0", "false", "no", "off")
+        try:
+            self.orphan_ttl_days: float = max(
+                1.0, float(os.getenv("CCGRAM_ORPHAN_TTL_DAYS") or 14.0)
+            )
+        except ValueError:
+            self.orphan_ttl_days = 14.0
 
         # Ack reaction: react to forwarded messages with an emoji (empty = disabled)
         self.ack_reaction: str = os.getenv("CCGRAM_ACK_REACTION", "")

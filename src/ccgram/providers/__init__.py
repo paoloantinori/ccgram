@@ -259,8 +259,7 @@ def detect_provider_from_command(pane_current_command: str) -> str:
     # Match basename only (first token) to avoid false positives
     # from paths like /home/claude/bin/vim
     basename = os.path.basename(cmd.split()[0])
-    for name in ("antigravity", "claude", "codex", "gemini", "pi", "zai",
-                 "fable"):
+    for name in ("antigravity", "claude", "codex", "gemini", "pi", "zai", "fable"):
         if (
             basename == name
             or (name == "antigravity" and basename == "agy")

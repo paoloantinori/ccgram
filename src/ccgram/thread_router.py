@@ -139,6 +139,38 @@ class RetiredTopic:
     target_id: str | None = None
 
 
+# One last_seen write per topic per window on the refresh path.
+_LEDGER_REFRESH_INTERVAL_S = 60.0
+
+
+def topic_ledger_key(chat_id: int, thread_id: int) -> str:
+    return f"{chat_id}:{thread_id}"
+
+
+@dataclass(frozen=True)
+class TopicLedgerEntry:
+    """A forum topic observed in a chat, independent of any binding.
+
+    The ledger exists so the set of known topics does not collapse into the
+    set of bound topics (the Bot API cannot enumerate a chat's topics, so
+    binding loss would otherwise orphan them forever). Entries are learned
+    from topic service messages, from any message the bot can see inside a
+    topic, from the bridge's own topic creation, and from a one-time seed.
+    """
+
+    chat_id: int
+    thread_id: int
+    name: str | None
+    created_at: float
+    last_seen_at: float
+    source: str  # service | message | create | seed
+    promoted_at: float | None = None
+
+    @property
+    def key(self) -> str:
+        return topic_ledger_key(self.chat_id, self.thread_id)
+
+
 @dataclass(frozen=True)
 class TopicProvisioning:
     """Durable evidence for one topic/target creation transaction.
@@ -218,6 +250,7 @@ class ThreadRouter:
         self._chat_window_to_thread: dict[tuple[int, int, str], int] = {}
         self.topic_pauses: dict[tuple[int, int, int], TopicPause] = {}
         self._retired_topics: list[RetiredTopic] = []
+        self.topic_ledger: dict[str, TopicLedgerEntry] = {}
         self._topic_deletion_claims: set[tuple[int, int]] = set()
         self._topic_deletion_targets: dict[tuple[int, int], str | None] = {}
         self._topic_provisionings: dict[str, TopicProvisioning] = {}
@@ -241,6 +274,7 @@ class ThreadRouter:
         self._chat_window_to_thread.clear()
         self.topic_pauses.clear()
         self._retired_topics.clear()
+        self.topic_ledger.clear()
         self._topic_deletion_claims.clear()
         self._topic_deletion_targets.clear()
         self._topic_provisionings.clear()
@@ -370,6 +404,9 @@ class ThreadRouter:
             "topic_pauses": [asdict(pause) for pause in self.topic_pauses.values()],
             "window_display_names": self.window_display_names,
             "pinned_display_names": sorted(self.pinned_display_names),
+            "topic_ledger": {
+                entry.key: asdict(entry) for entry in self.topic_ledger.values()
+            },
             "retired_topics": [
                 {
                     "user_id": topic.user_id,
@@ -447,6 +484,7 @@ class ThreadRouter:
             else set()
         )
         self._retired_topics = self._load_retired_topics(data.get("retired_topics", []))
+        self.topic_ledger = self._load_topic_ledger(data.get("topic_ledger", {}))
         raw_provisioning = data.get("topic_provisioning", [])
         loaded_provisioning = self._load_topic_provisionings(raw_provisioning)
         self._topic_provisionings = {
@@ -573,6 +611,37 @@ class ThreadRouter:
         return list(loaded.values())
 
     @staticmethod
+    def _load_topic_ledger(raw_ledger: Any) -> dict[str, TopicLedgerEntry]:
+        """Load a validated topic ledger from persisted state."""
+        if not isinstance(raw_ledger, dict):
+            return {}
+        loaded: dict[str, TopicLedgerEntry] = {}
+        for raw in raw_ledger.values():
+            if not isinstance(raw, dict):
+                continue
+            try:
+                entry = TopicLedgerEntry(
+                    chat_id=int(raw["chat_id"]),
+                    thread_id=int(raw["thread_id"]),
+                    name=raw.get("name"),
+                    created_at=float(raw["created_at"]),
+                    last_seen_at=float(raw["last_seen_at"]),
+                    source=str(raw.get("source", "message")),
+                    # Promotion stamps are process-local: the drain
+                    # record persists on its own, so a restart reloads
+                    # unstamped entries (the sweeper re-promotes or
+                    # activity withdraws, both idempotent) instead of
+                    # carrying a stale stamp through a silent repair.
+                    promoted_at=None,
+                )
+            except KeyError, TypeError, ValueError:
+                continue
+            if entry.thread_id == 1 or not math.isfinite(entry.last_seen_at):
+                continue
+            loaded[entry.key] = entry
+        return loaded
+
+    @staticmethod
     def _load_retired_topics(raw_topics: Any) -> list[RetiredTopic]:
         """Load a bounded, validated retired-topic registry from persisted state."""
         if not isinstance(raw_topics, list):
@@ -655,6 +724,77 @@ class ThreadRouter:
     # Retired topic registry
     # ------------------------------------------------------------------
 
+    # ---------------- Topic ledger (observation-driven) ----------------
+
+    def observe_topic(
+        self,
+        chat_id: int,
+        thread_id: int,
+        *,
+        name: str | None = None,
+        source: str,
+        now: float | None = None,
+    ) -> None:
+        """Upsert a ledger entry for an observed topic and refresh activity.
+
+        Activity on a promoted entry means the topic came back to life, so
+        the pending orphan deletion is withdrawn before it can fire. The
+        plain refresh path is throttled to one write per topic per minute:
+        the sweeper TTL is days, so last_seen granularity costs nothing and
+        the per-message hot path stops allocating entries and re-arming
+        the debounced save.
+        """
+        if thread_id == 1:
+            return
+        stamp = time.time() if now is None else now
+        current = self.topic_ledger.get(topic_ledger_key(chat_id, thread_id))
+        if (
+            current is not None
+            and current.promoted_at is None
+            and name is None
+            and stamp - current.last_seen_at < _LEDGER_REFRESH_INTERVAL_S
+        ):
+            return
+        if current is not None and current.promoted_at is not None:
+            # _restore_active_topic withdraws the drain record AND clears
+            # the stamp (the single owner of the invariant); re-read after.
+            self._restore_active_topic(chat_id, thread_id)
+            current = self.topic_ledger.get(topic_ledger_key(chat_id, thread_id))
+        entry = TopicLedgerEntry(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            name=name if name is not None else (current.name if current else None),
+            created_at=current.created_at if current else stamp,
+            last_seen_at=stamp,
+            source=source if current is None else current.source,
+        )
+        self.topic_ledger[topic_ledger_key(chat_id, thread_id)] = entry
+        self._schedule_save()
+
+    def is_topic_paused(self, chat_id: int, thread_id: int) -> bool:
+        """Whether any user currently pauses this chat/thread."""
+        return any(
+            pause.chat_id == chat_id and pause.thread_id == thread_id
+            for pause in self.topic_pauses.values()
+        )
+
+    def retire_orphan_topic(self, user_id: int, chat_id: int, thread_id: int) -> None:
+        """Record an orphan ledger entry into the retired drain (no binding)."""
+        self._retire_topic(
+            user_id,
+            chat_id,
+            thread_id,
+            reason="orphan_ledger",
+            cleanup_eligible=True,
+        )
+        entry = self.topic_ledger.get(topic_ledger_key(chat_id, thread_id))
+        if entry is not None:
+            self.topic_ledger[entry.key] = replace(entry, promoted_at=time.time())
+        self._schedule_save()
+
+    def iter_topic_ledger(self) -> Iterator[TopicLedgerEntry]:
+        return iter(tuple(self.topic_ledger.values()))
+
     def iter_retired_topics(self) -> Iterator[RetiredTopic]:
         """Yield locally known retired topics in oldest-first retention order."""
         return iter(tuple(self._retired_topics))
@@ -682,6 +822,9 @@ class ThreadRouter:
         if index is None:
             return False
         self._retired_topics.pop(index)
+        # The topic left Telegram (deleted or already gone): its ledger
+        # entry has nothing left to track and would only grow the file.
+        self.topic_ledger.pop(topic_ledger_key(topic.chat_id, topic.thread_id), None)
         self._schedule_save()
         return True
 
@@ -1285,6 +1428,12 @@ class ThreadRouter:
         """Forget a retired record when the same chat/topic is bound again."""
         if chat_id is None:
             return
+        # A rebind (or fresh activity) answers the promotion: the drain
+        # record is gone, so the stamp must go too or the sweeper and
+        # /sync would keep counting a promotion that no longer exists.
+        entry = self.topic_ledger.get(topic_ledger_key(chat_id, thread_id))
+        if entry is not None and entry.promoted_at is not None:
+            self.topic_ledger[entry.key] = replace(entry, promoted_at=None)
         self._retired_topics = [
             topic
             for topic in self._retired_topics

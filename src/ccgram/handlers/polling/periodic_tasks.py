@@ -33,6 +33,9 @@ from ..topics.topic_lifecycle import (
 if TYPE_CHECKING:
     from ...multiplexer.base import WindowRef as TmuxWindow
 
+# Orphan promotion pass cadence (the drain still runs every gate).
+_ORPHAN_SWEEP_INTERVAL_S = 3600.0
+
 logger = structlog.get_logger()
 
 # ── Timing constants ──────────────────────────────────────────────────────
@@ -75,9 +78,18 @@ async def run_periodic_tasks(
                 exclude_reasons=(
                     None
                     if config.autodelete_dead_topics
-                    else frozenset({"dead_session"})
+                    else frozenset({"dead_session", "orphan_ledger"})
                 ),
             )
+            # Hourly orphan promotion, right after the drain so freshly
+            # promoted orphans are picked up on the next cycle.
+            now = time.monotonic()
+            if now - timers.get("orphan_sweep", 0.0) >= _ORPHAN_SWEEP_INTERVAL_S:
+                timers["orphan_sweep"] = now
+                # Lazy: the sweeper pulls the topics package at call time.
+                from ..topics.orphan_sweeper import sweep_orphan_topics
+
+                sweep_orphan_topics()
         log_throttle_sweep()
         # Late in the block so a raise here cannot skip the peers.
         await check_delivery_wedges(client)

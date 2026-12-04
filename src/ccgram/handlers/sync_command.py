@@ -254,6 +254,21 @@ def _format_report(
 
     lines.extend(_retired_outcome_lines(retired_outcomes))
 
+    # Topic ledger summary: known topics beyond the bound set, and how
+    # many are currently sitting in the orphan deletion drain.
+    if config.orphan_ledger_enabled:
+        known = sum(1 for _ in thread_router.iter_topic_ledger())
+        promoted = sum(
+            1
+            for topic in thread_router.iter_retired_topics()
+            if topic.reason == "orphan_ledger"
+        )
+        if known or promoted:
+            lines.append(
+                f"📒 Topic ledger: {known} known, "
+                f"{promoted} orphan promotion(s) in the drain"
+            )
+
     # Binding summary
     if audit.total_bindings == 0:
         lines.append("ℹ No topic bindings")

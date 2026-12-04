@@ -87,6 +87,9 @@ _SINGLETON_ALLOWLIST = frozenset(
         "file_handler.py",
         "hook_events.py",
         "interactive/interactive_ui.py",
+        # Ledger observation writes router state (topic upserts); the query
+        # layer is read-only, so the write goes to the store directly.
+        "topics/topic_ledger_handler.py",
         "last_reply.py",  # reads thread_router for window/chat resolution in last_command
         "live/pane_callbacks.py",
         "live/screenshot_callbacks.py",

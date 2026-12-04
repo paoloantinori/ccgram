@@ -94,7 +94,8 @@ def test_register_all_registers_all_handler_kinds():
     assert by_kind.get(InlineQueryHandler) == 1
     # Pi menu reply input, command trace, topic events, command fallback,
     # ordinary text, photo, document, voice, unsupported content.
-    assert by_kind.get(MessageHandler) == 10
+    # ... plus the topic-ledger observer in its own handler group.
+    assert by_kind.get(MessageHandler) == 11
 
 
 async def test_command_trace_logs_general_topic_without_arguments():

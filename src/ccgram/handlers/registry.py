@@ -52,6 +52,7 @@ from .text.text_handler import text_handler
 from .topics import new_command
 from .topics.bind_command import bind_command
 from .topics.topic_lifecycle import topic_closed_handler, topic_edited_handler
+from .topics.topic_ledger_handler import observe_topic_ledger
 from .upgrade import upgrade_command
 from .voice import handle_voice_message
 
@@ -119,6 +120,12 @@ def register_all(
             )
         )
 
+    application.add_handler(
+        # Ledger observation runs in its own earlier group so it sees every
+        # supergroup message (service + ordinary) and never blocks group 0.
+        MessageHandler(filters.UpdateType.MESSAGE & group_filter, observe_topic_ledger),
+        group=-2,
+    )
     application.add_handler(
         MessageHandler(filters.COMMAND & group_filter, _log_command_update), group=-1
     )

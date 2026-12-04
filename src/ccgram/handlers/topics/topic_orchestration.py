@@ -93,7 +93,16 @@ async def _create_forum_topic_with_retry(
     last_exc: TelegramError | None = None
     for attempt in range(_TOPIC_CREATE_TRANSIENT_RETRIES + 1):
         try:
-            return await client.create_forum_topic(chat_id=chat_id, name=topic_name)
+            topic = await client.create_forum_topic(chat_id=chat_id, name=topic_name)
+            # Deterministic ledger capture: bots get no update for their own
+            # actions, so the creation is recorded here rather than observed.
+            thread_router.observe_topic(
+                chat_id,
+                topic.message_thread_id,
+                name=topic_name,
+                source="create",
+            )
+            return topic
         except (TimedOut, NetworkError) as exc:
             last_exc = exc
             if attempt < _TOPIC_CREATE_TRANSIENT_RETRIES:
