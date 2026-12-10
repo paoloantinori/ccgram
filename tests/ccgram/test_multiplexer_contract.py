@@ -264,6 +264,7 @@ class _NeverCallHerdrRunner:
     [
         pytest.param(_HERDR_WINDOW_ID, id="herdr"),
         pytest.param("@42", id="tmux"),
+        pytest.param("t99", id="hc"),
         pytest.param("agterm-session-v2-unknown", id="future"),
         pytest.param(f"{_AGTERM_WINDOW_ID}:split-malformed", id="malformed-split"),
     ],
@@ -384,6 +385,7 @@ async def test_agterm_split_id_is_checked_by_backend() -> None:
     [
         pytest.param("@42", id="tmux"),
         pytest.param(_AGTERM_WINDOW_ID, id="agterm"),
+        pytest.param("t99", id="hc"),
         pytest.param("w2:t1", id="herdr-legacy-locator"),
         pytest.param("herdr-session-v2-unknown", id="future"),
     ],
@@ -405,6 +407,7 @@ async def test_herdr_does_not_prove_foreign_ids_absent(window_id: str) -> None:
     [
         pytest.param(_HERDR_WINDOW_ID, id="herdr"),
         pytest.param(_AGTERM_WINDOW_ID, id="agterm"),
+        pytest.param("t99", id="hc"),
         pytest.param("tmux-window-v2-unknown", id="future"),
     ],
 )
