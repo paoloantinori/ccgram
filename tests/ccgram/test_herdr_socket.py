@@ -43,7 +43,11 @@ async def test_synchronous_hook_request_uses_public_envelope(unix_server):
 async def test_synchronous_hook_accepts_exact_frame_limit(unix_server, monkeypatch):
     socket_path, start = unix_server
     limit = 256
-    monkeypatch.setattr(herdr_socket, "MAX_FRAME_BYTES", limit)
+    # The transport lives in jsonrpc_socket now (herdr_socket re-exports it);
+    # module globals resolve in the defining module, so that is the patch target.
+    from ccgram.multiplexer import jsonrpc_socket
+
+    monkeypatch.setattr(jsonrpc_socket, "MAX_FRAME_BYTES", limit)
 
     async def handler(reader, writer):
         payload = await _read_request(reader)
@@ -306,7 +310,9 @@ async def test_cancellation(unix_server) -> None:
 
 async def test_oversized(unix_server, monkeypatch) -> None:
     socket_path, start = unix_server
-    monkeypatch.setattr(herdr_socket, "MAX_FRAME_BYTES", 128)
+    from ccgram.multiplexer import jsonrpc_socket
+
+    monkeypatch.setattr(jsonrpc_socket, "MAX_FRAME_BYTES", 128)
 
     async def handler(reader, writer):
         payload = await _read_request(reader)
