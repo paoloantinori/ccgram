@@ -8,7 +8,11 @@ and are killed and removed even when a leg fails.
 Not automated here, on purpose: the pre-deploy Claude-TUI probe (a real
 ``send`` into a live Claude Code TUI confirming the paste+Enter lands as one
 submitted prompt) stays a manual gate before the first bridge deploy, per the
-design contract.
+design contract. That probe must also MEASURE the send duration: the client
+timeout is 8s, a timing-out client gets a clean failure with no late or
+duplicate delivery (probed on a plain ``sh``), and on a status-reporting TUI
+the core delivers within a few seconds of ``started``, so a send that hangs
+past the timeout is a regression, not a slow success.
 """
 
 from __future__ import annotations
@@ -257,7 +261,8 @@ async def test_error_kinds_not_found_and_name_taken_on_the_wire(
     ``SocketRpcError.data`` carries the error envelope's ``data`` verbatim:
     absence answers ``kind: "not_found"`` (both the never-known and the
     rm-race spellings) and a duplicate creation name answers ``kind:
-    "name_taken"`` (probed 2026-12-11).
+    "name_taken"`` (probed 2026-12-11); a name the grammar refuses answers
+    ``kind: "invalid_params"`` with the ``bad name`` message quoting it.
     """
     address = await probe_terminal("sleep 30", rm=False)
     await hc.kill_window(address)
@@ -292,6 +297,25 @@ async def test_error_kinds_not_found_and_name_taken_on_the_wire(
         )
     assert isinstance(excinfo.value.data, dict)
     assert excinfo.value.data.get("kind") == "name_taken"
+
+    # A refused name creates nothing, so this leg leaves no terminal behind.
+    with pytest.raises(SocketRpcError) as excinfo:
+        await request(
+            socket_path(hc),
+            "terminal.run",
+            {
+                "line": "sleep 5",
+                "cwd": "/tmp",
+                "name": "_private",
+                "no_notify": True,
+                "rm": True,
+            },
+            timeout=10.0,
+        )
+    assert isinstance(excinfo.value.data, dict)
+    assert excinfo.value.data.get("kind") == "invalid_params"
+    assert 'bad name "_private"' in str(excinfo.value)
+    assert "starting with a letter or digit" in str(excinfo.value)
 
 
 async def test_window_exists_against_a_finished_then_removed_terminal(

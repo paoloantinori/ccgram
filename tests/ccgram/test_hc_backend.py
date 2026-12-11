@@ -119,6 +119,28 @@ class TestSanitizeTerminalName:
             ("", None),
             (None, None),
             ("x" * 100, "x" * HC_TERMINAL_NAME_MAX),
+            # The core refuses names that do not start with a letter or
+            # digit (probed: bad name "_x"), so the slug strips the lead.
+            ("_archive", "archive"),
+            ("___private", "private"),
+            ("-leading-dash", "leading-dash"),
+            (".dot", "dot"),
+            ("___", None),
+            # Id-shaped names are refused by the core (probed: t7, t1b,
+            # t9z), so the slug quarantines ccgram's whole address grammar.
+            ("t3", "t3-w"),
+            ("t7", "t7-w"),
+            ("t1b", "t1b-w"),
+            ("t9z", "t9z-w"),
+            # The quarantine is a superset of the refused shape: t0/t1e are
+            # core-legal names that still get the suffix (cosmetic, safe).
+            ("t0", "t0-w"),
+            ("t1e", "t1e-w"),
+            ("t" + "1" * 31, "t" + "1" * 29 + "-w"),
+            # Not id-shaped: no mutation.
+            ("1a", "1a"),
+            ("a_b", "a_b"),
+            ("te-x", "te-x"),
         ],
     )
     def test_slug(self, raw: str | None, expected: str | None) -> None:
@@ -129,6 +151,7 @@ class TestSanitizeTerminalName:
         assert slug is not None
         assert 1 <= len(slug) <= HC_TERMINAL_NAME_MAX
         assert all(char in "abcdefghijklmnopqrstuvwxyz0123456789-._" for char in slug)
+        assert not is_hc_terminal_address(slug)
 
 
 class TestResolveSocketPath:
@@ -316,7 +339,9 @@ class TestListingProjection:
             _term("t3", argv=("sh",), labels={"ccgram": "1"}),
             _term("t4", argv=None),
             remote,
-            _term("t6", name="_hidden", argv=("claude",)),
+            # No underscore-name row: the core's name grammar refuses names
+            # that do not start with a letter or digit (probed), so the
+            # listing can never carry one and eligibility no longer checks.
             _term("t7", argv=("claude",)),
             _term("t8", argv=("vim",)),
         )
@@ -331,7 +356,6 @@ class TestListingProjection:
             "t3",
             "t4",
             "machine/t7",
-            "t6",
             "t7",
             "t8",
         ]
@@ -562,6 +586,26 @@ class TestSendMatrix:
         assert await _manager(fake).send("t1", "a\nb", enter=False) is False
         assert await _manager(fake).send("t1", "", enter=False) is False
         assert fake.calls == []
+
+    @pytest.mark.parametrize("text", ["ciao è", "2 + 2", "a_b", "q!", "x~y", "c<d"])
+    async def test_enter_false_refuses_untypable_characters_whole(
+        self, text: str
+    ) -> None:
+        # Probed on hc 0.1.22: accented letters and punctuation outside the
+        # key-name charset are ``unknown key`` refusals, so the whole text is
+        # rejected before anything is sent (a partial compose would corrupt
+        # the draft).
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", text, enter=False) is False
+        assert fake.calls == []
+
+    async def test_enter_false_types_probed_punctuation(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", "a-b.c'd,e;f/g=h[i]j`k", enter=False) is True
+        assert fake.params("terminal.keys") == {
+            "terminal": "t1",
+            "keys": list("a-b.c'd,e;f/g=h[i]j`k"),
+        }
 
     async def test_key_tokens_translate_to_hc_names(self) -> None:
         fake = FakeHc().on("terminal.keys", {"turn": 0})
@@ -907,6 +951,60 @@ class TestCreateTopicTarget:
         def run(params: dict) -> object:
             runs.append(params)
             return SocketRpcError("cwd does not exist")
+
+        fake.on("terminal.run", run)
+        with pytest.raises(HcError):
+            await _manager(fake).create_topic_target(
+                str(tmp_path),
+                launch_command="claude",
+                workspace_id=None,
+                window_name="ccg-x",
+            )
+        assert len(runs) == 1
+
+    async def test_invalid_params_naming_the_name_retries_once_unnamed(
+        self, tmp_path
+    ) -> None:
+        # Probed wire shape (hc 0.1.22): the core's name grammar refusal.
+        fake = FakeHc()
+        attempts: list[dict] = []
+
+        def run(params: dict) -> object:
+            attempts.append(params)
+            if "name" in params:
+                return SocketRpcError(
+                    'bad name "ccg-x": use 1-32 of a-z 0-9 - _ . starting '
+                    "with a letter or digit, not shaped like an id (t7)",
+                    -32000,
+                    {"kind": "invalid_params"},
+                )
+            return _term("t9")
+
+        fake.on("terminal.run", run)
+        fake.on("terminal.get", _term("t9", state="live"))
+        target = await _manager(fake).create_topic_target(
+            str(tmp_path),
+            launch_command="claude",
+            workspace_id=None,
+            window_name="ccg-x",
+        )
+        assert len(attempts) == 2
+        assert "name" in attempts[0]
+        assert "name" not in attempts[1]
+        assert target.label == "t9"
+
+    async def test_invalid_params_not_naming_the_name_fails_without_retry(
+        self, tmp_path
+    ) -> None:
+        # A grammar refusal for another field quotes no name: one attempt.
+        fake = FakeHc()
+        runs: list[dict] = []
+
+        def run(params: dict) -> object:
+            runs.append(params)
+            return SocketRpcError(
+                'bad line "claude"', -32000, {"kind": "invalid_params"}
+            )
 
         fake.on("terminal.run", run)
         with pytest.raises(HcError):

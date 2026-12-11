@@ -99,15 +99,24 @@ def encode_topic_label(owner: str, marked: bool) -> str:
 
 
 def sanitize_terminal_name(raw: str | None) -> str | None:
-    """Slug *raw* into hc's terminal-name charset (1-32 of ``a-z0-9-_.``).
+    """Slug *raw* into a name hc's terminal grammar accepts (1-32 chars).
 
-    None when nothing survives the slug; callers then create the terminal
-    unnamed and let the display fall back to the address.
+    Probed on hc 0.1.22: names are 1-32 of ``a-z 0-9 - _ .`` and must start
+    with a letter or digit, and the core refuses id-shaped names (``t7``,
+    ``t1b``, ``t9z``: ``t`` plus a nonzero-digit-led suffix over an alphabet
+    excluding ``a e i l o u``; ``t0``, ``t1e``, ``tz9`` are accepted). The
+    slug strips leading non-alphanumerics and quarantines the whole ccgram
+    address grammar, a deliberate superset of the refused shape: a false
+    quarantine costs one ``-w`` suffix, a missed one fails creation. None
+    when nothing survives the slug; callers then create the terminal unnamed
+    and let the display fall back to the address.
     """
     if not raw:
         return None
-    slug = _HC_TERMINAL_NAME_RE.sub("-", raw.casefold()).strip("-.")
-    slug = slug[:HC_TERMINAL_NAME_MAX].rstrip("-")
+    slug = _HC_TERMINAL_NAME_RE.sub("-", raw.casefold()).lstrip("._-")
+    slug = slug.rstrip("-.")[:HC_TERMINAL_NAME_MAX].rstrip("-")
+    if is_hc_terminal_address(slug):
+        slug = slug[: HC_TERMINAL_NAME_MAX - 2] + "-w"
     return slug or None
 
 

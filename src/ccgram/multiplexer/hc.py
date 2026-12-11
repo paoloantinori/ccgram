@@ -29,6 +29,7 @@ import contextlib
 import os
 import shutil
 import socket
+import string
 from collections import Counter
 from collections.abc import (
     AsyncGenerator,
@@ -178,6 +179,17 @@ _KEY_ALIASES: Mapping[str, str] = {
 # names ``space`` and ``tab`` (probed 2026-12-11), so characters translate
 # themselves before reaching ``terminal.keys``.
 _CHAR_KEY_NAMES: Mapping[str, str] = {" ": "space", "\t": "tab"}
+
+# Characters the compose path can type, probed on hc 0.1.22: ASCII letters
+# and digits, the punctuation ``- . ' ` , ; / = \ [ ]``, and the mapped
+# space/tab names. Everything else probed is an ``unknown key`` refusal
+# (``+``, ``_``, ``!``, ``(``, ``:``, ``?`` and accented letters), so the
+# compose scan rejects such texts whole before the first key is sent.
+_COMPOSE_KEY_CHARS = (
+    frozenset(string.ascii_letters + string.digits)
+    | frozenset("-.'`,;/=\\[]")
+    | frozenset(_CHAR_KEY_NAMES)
+)
 
 _CONTROL_CHORD_LEN = 3
 
@@ -334,6 +346,20 @@ def _error_kind(exc: BaseException) -> str | None:
     return None
 
 
+def _refusal_blames_the_name(exc: BaseException, name: str) -> bool:
+    """Whether a ``terminal.run`` refusal blames *name* (retry unnamed).
+
+    Both probed refusal shapes quote the offending name: kind
+    ``name_taken`` means a live terminal holds it, kind ``invalid_params``
+    with ``bad name "x"`` means the core's name grammar refuses it. Any
+    other invalid_params (line, cwd, env) never quotes the name, so it
+    fails without a retry.
+    """
+    if _error_kind(exc) == "name_taken" or "already named" in str(exc):
+        return True
+    return "bad name" in str(exc) and f'"{name}"' in str(exc)
+
+
 def _names_absence(exc: BaseException, address: str) -> bool:
     """Whether *exc* is hc's refusal for *address* already gone.
 
@@ -352,7 +378,6 @@ def _names_absence(exc: BaseException, address: str) -> bool:
     if _error_kind(exc) == "not_found":
         return named
     return named and "no terminal" in message
-
 
 
 def _key_names(tokens: Sequence[str]) -> list[str]:
@@ -556,12 +581,14 @@ class HcManager:
 
         Stamped per record on purpose, never derived from a capability flag
         (``topic_mapping`` documents the two bugs that caused). Excluded:
-        remote machines, ``_``-prefixed names, the bridge's own terminal, and
-        anything that is not a known agent (a shell is listed and bindable by
-        hand but never adopted unattended). The ccgram creation label admits
-        a terminal even before its agent's argv settles.
+        remote machines, the bridge's own terminal, and anything that is not
+        a known agent (a shell is listed and bindable by hand but never
+        adopted unattended). The ccgram creation label admits a terminal even
+        before its agent's argv settles. No underscore-prefix exclusion: the
+        core's name grammar refuses names that do not start with a letter or
+        digit (probed 2026-12-11), so a listing can never carry one.
         """
-        if record.remote or record.name.startswith("_"):
+        if record.remote:
             return False
         if self._own_terminal_id and record.address.casefold() == self._own_terminal_id:
             return False
@@ -868,6 +895,12 @@ class HcManager:
         draft still holds the send up to hc's draft_wait. ``raw`` is deleted:
         hc's paste+Enter is native, so no ccgram-side TUI workaround exists
         to bypass.
+
+        ``enter=False`` composes per-character key names, which the daemon
+        accepts only for the ASCII key-name charset (``_COMPOSE_KEY_CHARS``,
+        probed): the first untypable character (accented letters, ``+``,
+        ``_``, ...) fails the whole call up front, before anything is sent.
+        Full text needs ``enter=True``.
         """
         del raw
         if not is_hc_terminal_address(window_id):
@@ -889,6 +922,18 @@ class HcManager:
         if not text or len(text) > _KEYS_TEXT_MAX or "\n" in text:
             # hc has no paste-without-submit primitive; keys approximate the
             # compose path and refuse honestly beyond the cap or on newlines.
+            return False
+        unsupported = next(
+            (i for i, ch in enumerate(text) if ch not in _COMPOSE_KEY_CHARS),
+            None,
+        )
+        if unsupported is not None:
+            logger.warning(
+                "hc compose path cannot type a character; use enter=True",
+                window_id=window_id,
+                index=unsupported,
+                char=repr(text[unsupported]),
+            )
             return False
         return await self._press_keys(
             window_id, [_CHAR_KEY_NAMES.get(ch, ch) for ch in text]
@@ -1066,7 +1111,7 @@ class HcManager:
     async def _spawn_terminal(
         self, line: str, cwd: str, name: str | None
     ) -> tuple[str, str | None]:
-        """Run ``terminal.run`` once (retrying a name collision unnamed)."""
+        """Run ``terminal.run`` once (retrying a name-blaming refusal unnamed)."""
 
         def params(named: str | None) -> dict[str, object]:
             request: dict[str, object] = {
@@ -1081,9 +1126,9 @@ class HcManager:
                 request["name"] = named
             return request
 
-        result, name_taken = await self._try_run(params(name))
-        if result is None and name is not None and name_taken:
-            result, _taken = await self._try_run(params(None))
+        result, name_refused = await self._try_run(params(name))
+        if result is None and name is not None and name_refused:
+            result, _refused = await self._try_run(params(None))
             name = None
         address = result.get("address") if result else None
         if not isinstance(address, str) or not is_hc_terminal_address(address):
@@ -1096,21 +1141,27 @@ class HcManager:
     async def _try_run(
         self, params: Mapping[str, object]
     ) -> tuple[dict | None, bool]:
-        """One ``terminal.run``; (result, whether the failure was a taken name).
+        """One ``terminal.run``; (result, whether the refusal blamed the name).
 
-        Confirmed signal (probed 2026-12-11): ``data.kind == "name_taken"``
-        with message ``a live terminal is already named "x"``; the prose match
-        is a fallback for refusal kinds not yet probed on the wire.
+        Confirmed signals (probed 2026-12-11): ``data.kind == "name_taken"``
+        with message ``a live terminal is already named "x"``, and
+        ``data.kind == "invalid_params"`` with message ``bad name "_x": use
+        1-32 of a-z 0-9 - _ . starting with a letter or digit, not shaped
+        like an id (t7)``; the prose matches are fallbacks for refusal kinds
+        not yet probed on the wire.
         """
+        name = params.get("name")
         try:
             payload = await self._transport(
                 await self._resolve_socket_path(), "terminal.run", params
             )
         except _SOCKET_FAILURES as exc:
-            taken = _error_kind(exc) == "name_taken" or "already named" in str(exc)
-            if not taken:
+            blamed = _refusal_blames_the_name(
+                exc, name if isinstance(name, str) else ""
+            )
+            if not blamed:
                 logger.debug("hc terminal.run failed", err=str(exc))
-            return None, taken
+            return None, blamed
         result = payload.get("result")
         return (result if isinstance(result, dict) else None), False
 
