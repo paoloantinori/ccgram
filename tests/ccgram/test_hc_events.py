@@ -240,9 +240,7 @@ def _translate(kind: str, terminal: str = "t1", data: dict | None = None):
     return translate_event(params, frozenset({"t1"}), cache), cache
 
 
-@pytest.mark.parametrize(
-    "word", ["idle", "working", "done", "blocked", "error"]
-)
+@pytest.mark.parametrize("word", ["idle", "working", "done", "blocked", "error"])
 def test_status_words_pass_through(word: str) -> None:
     events, _ = _translate("status", data={"state": word})
     assert len(events) == 1
@@ -312,7 +310,8 @@ def test_foreground_evicts_even_when_the_terminal_is_unwatched() -> None:
 
 
 @pytest.mark.parametrize(
-    "kind", ["created", "turn", "title", "labels", "size", "doc", "heartbeat", "surprise"]
+    "kind",
+    ["created", "turn", "title", "labels", "size", "doc", "heartbeat", "surprise"],
 )
 def test_inert_kinds_yield_nothing(kind: str) -> None:
     events, cache = _translate(kind)

@@ -76,7 +76,6 @@ class TestResolveSelfIdentity:
             "tmux-query-fail",
         ],
     )
-
     def test_resolution_table(self, env, tmux_result, herdr_query, expected) -> None:
         ident = resolve_self_identity(
             env,

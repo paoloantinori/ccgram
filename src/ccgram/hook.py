@@ -27,7 +27,11 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, TextIO, cast
 
-from ccgram.hc_targets import HcUnresolvedSocketError, is_hc_terminal_address, resolve_socket_path
+from ccgram.hc_targets import (
+    HcUnresolvedSocketError,
+    is_hc_terminal_address,
+    resolve_socket_path,
+)
 from ccgram.hooks.adapters import (
     detect_provider_from_payload,
     get_hook_adapter,

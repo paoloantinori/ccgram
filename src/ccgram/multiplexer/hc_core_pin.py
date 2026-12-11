@@ -103,7 +103,7 @@ def core_matches_pin(socket_path: str, store: CorePinStore) -> bool:
     """
     try:
         pinned, observed = probe_core_fence(socket_path, store, skip_unpinned=True)
-    except (CorePinError, SocketRpcError, OSError, ValueError):
+    except CorePinError, SocketRpcError, OSError, ValueError:
         return False
     return pinned is None or pinned == observed
 

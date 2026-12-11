@@ -112,7 +112,11 @@ async def test_hc_mark_survives_a_missing_target_terminal(native_factory) -> Non
     assert owner is not None
     # The owner is gone with the terminal; a clear is confirmed by the
     # complete validated absence, a mark-on never.
-    assert await native.manager.set_topic_mark("t1", False, owner=owner, write_guard=guard)
-    assert not await native.manager.set_topic_mark("t1", True, owner=owner, write_guard=guard)
+    assert await native.manager.set_topic_mark(
+        "t1", False, owner=owner, write_guard=guard
+    )
+    assert not await native.manager.set_topic_mark(
+        "t1", True, owner=owner, write_guard=guard
+    )
     assert native.writes == []
     assert guard.armed == []

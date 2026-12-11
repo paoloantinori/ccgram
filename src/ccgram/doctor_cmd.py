@@ -106,6 +106,7 @@ def _check_hc() -> tuple[str, str]:
         return _FAIL, "hc not found in PATH"
     # Lazy: pure helper, the socket-path resolver (no I/O).
     from .hc_targets import resolve_socket_path
+
     # Lazy: defer the registry import (see _check_multiplexer).
     from .multiplexer import get_multiplexer
 
@@ -139,6 +140,7 @@ def _check_hc_core_fence() -> tuple[str, str]:
     """
     # Lazy: pure helpers; the socket-path resolver and the pin probe.
     from .hc_targets import resolve_socket_path
+
     # Lazy: the pin lives with the hc backend.
     from .multiplexer.hc_core_pin import (
         CorePinError,

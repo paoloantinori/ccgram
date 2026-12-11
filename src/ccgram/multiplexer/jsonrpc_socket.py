@@ -234,7 +234,5 @@ def _raise_remote_error(error: object) -> None:
         raise SocketRpcError("herdr socket response error must be an object")
     message = error.get("message")
     if not isinstance(message, str):
-        raise SocketRpcError(
-            "herdr socket response error is missing a string message"
-        )
+        raise SocketRpcError("herdr socket response error is missing a string message")
     raise SocketRpcError(message, error.get("code"), error.get("data"))

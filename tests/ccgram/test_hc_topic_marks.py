@@ -28,7 +28,9 @@ class NativeMarkHc:
     write path); everything else is served directly from this callable.
     """
 
-    def __init__(self, *, socket_path: str, labels: dict[str, str] | None = None) -> None:
+    def __init__(
+        self, *, socket_path: str, labels: dict[str, str] | None = None
+    ) -> None:
         self.core_id = "core-1"
         self.terminals: dict[str, dict] = {
             "t1": _term("t1", labels=labels or {}),
@@ -217,16 +219,17 @@ async def test_hc_mark_round_trip_preserves_labels_and_is_idempotent(
     assert await native.manager.set_topic_mark(
         "t1", False, owner=owner, write_guard=RecordingTopicMarkGuard()
     )
-    assert (
-        native.terminals["t1"]["labels"][HC_TOPIC_LABEL_KEY]
-        == encode_topic_label(owner, False)
+    assert native.terminals["t1"]["labels"][HC_TOPIC_LABEL_KEY] == encode_topic_label(
+        owner, False
     )
     unselected = await native.window()
     assert unselected.topic_marked is False
     assert unselected.topic_mark_owner == owner
     # Clearing again is a no-op: no write, no guard arming.
     guard = RecordingTopicMarkGuard()
-    assert await native.manager.set_topic_mark("t1", False, owner=owner, write_guard=guard)
+    assert await native.manager.set_topic_mark(
+        "t1", False, owner=owner, write_guard=guard
+    )
     assert guard.armed == []
     assert len(native.writes) == 3  # + the clear write only
 
@@ -286,7 +289,9 @@ async def test_hc_mark_requires_a_guard_for_an_actual_write(native_factory) -> N
     assert native.writes == []
 
 
-async def test_hc_mark_rejects_foreign_addresses_and_owner_shapes(native_factory) -> None:
+async def test_hc_mark_rejects_foreign_addresses_and_owner_shapes(
+    native_factory,
+) -> None:
     native = await native_factory()
     owner = (await native.window()).topic_mark_owner
     assert owner is not None

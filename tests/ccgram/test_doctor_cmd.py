@@ -627,7 +627,9 @@ class TestCheckHc:
         assert "not found" in msg
 
     def test_version_pin_mismatch_warns_with_reachability(self, monkeypatch) -> None:
-        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc"
+        )
         monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
         monkeypatch.setattr(
             "ccgram.multiplexer.get_multiplexer", lambda _name: _FakeHerdrBackend()
@@ -650,7 +652,9 @@ class TestCheckHc:
     def test_unreachable_socket_fails_even_with_a_version_mismatch(
         self, monkeypatch
     ) -> None:
-        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc"
+        )
         monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
         boom = RuntimeError("cannot reach the hc daemon")
         monkeypatch.setattr(
@@ -670,7 +674,9 @@ class TestCheckHc:
         assert "hc daemon" in msg
 
     def _pinned_version(self, monkeypatch) -> None:
-        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc"
+        )
 
         class _Version:
             stdout = "hc 0.1.22\n"
@@ -765,7 +771,9 @@ class TestDoctorMainHcMode:
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fake-token")
         tmp_path.mkdir(exist_ok=True)
 
-        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: f"/usr/bin/{_cmd}")
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.shutil.which", lambda _cmd: f"/usr/bin/{_cmd}"
+        )
         monkeypatch.setattr(
             "ccgram.doctor_cmd._check_hc", lambda: ("pass", "hc server reachable")
         )

@@ -19,6 +19,7 @@ import pytest
 from ccgram.multiplexer import hc as hc_module
 from ccgram.multiplexer.hc import HcError, HcManager
 
+
 def _response(payload: dict, result: object) -> dict:
     return {"id": payload["id"], "result": result}
 
@@ -200,9 +201,22 @@ async def test_watch_events_end_to_end_and_reconnects(hc_server, monkeypatch) ->
         "stream",
         {"seq": 1, "terminals": []},
         [
-            {"jsonrpc": "2.0", "method": "event", "params": {"type": "status", "terminal": "t1", "seq": 2, "data": {"state": "idle"}}},
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {
+                    "type": "status",
+                    "terminal": "t1",
+                    "seq": 2,
+                    "data": {"state": "idle"},
+                },
+            },
             {"jsonrpc": "2.0", "method": "heartbeat", "params": {"seq": 3}},
-            {"jsonrpc": "2.0", "method": "event", "params": {"type": "finished", "terminal": "t9", "seq": 4}},
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {"type": "finished", "terminal": "t9", "seq": 4},
+            },
         ],
     )
     manager = _manager(socket_path)
@@ -211,7 +225,13 @@ async def test_watch_events_end_to_end_and_reconnects(hc_server, monkeypatch) ->
     try:
         for _ in range(4):
             event = await asyncio.wait_for(anext(stream), 2.0)
-            events.append((event.kind, event.window_id, event.status.state if event.status else None))
+            events.append(
+                (
+                    event.kind,
+                    event.window_id,
+                    event.status.state if event.status else None,
+                )
+            )
     finally:
         await stream.aclose()
     # First pass: reprime (sentinel) + the t1 status event; EOF then reconnect

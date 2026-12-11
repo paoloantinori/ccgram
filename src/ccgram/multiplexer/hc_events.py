@@ -217,9 +217,7 @@ def _status_from_event(data: Mapping[str, object]) -> AgentStatus | None:
     A bare string is accepted so a shape change degrades to a word
     passthrough instead of dropping the event.
     """
-    record: Mapping[str, object] = (
-        {"state": data} if isinstance(data, str) else data
-    )
+    record: Mapping[str, object] = {"state": data} if isinstance(data, str) else data
     return status_from_record(record, word_policy="collapse-unknown")
 
 

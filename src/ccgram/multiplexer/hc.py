@@ -681,18 +681,16 @@ class HcManager:
         topic_mark_owner: str | None,
     ) -> WindowRef:
         provider = self._classify(record)
-        display = (
-            record.labels.get(HC_NAME_LABEL_KEY)
-            or record.name
-            or record.address
-        )
+        display = record.labels.get(HC_NAME_LABEL_KEY) or record.name or record.address
         cwd_basename = Path(record.cwd).name or record.cwd or "hc"
         return WindowRef(
             window_id=record.address,
             # The cwd basename rides the workspace slot so family-rebind's
             # workspace-succession evidence (topic_mapping.workspace_segment)
             # keeps working without touching that code.
-            window_name=format_agent_topic_prefix(cwd_basename, display, provider=provider),
+            window_name=format_agent_topic_prefix(
+                cwd_basename, display, provider=provider
+            ),
             cwd=record.cwd,
             pane_current_command=provider or record.fg_name,
             pane_tty="",
@@ -747,9 +745,7 @@ class HcManager:
                     else None
                 )
             refs.append(
-                self._record_to_ref(
-                    record, topic_marked=marked, topic_mark_owner=owner
-                )
+                self._record_to_ref(record, topic_marked=marked, topic_mark_owner=owner)
             )
         return refs
 
@@ -831,9 +827,7 @@ class HcManager:
 
     # ── reads ──────────────────────────────────────────────────────────
 
-    async def _read(
-        self, window_id: str, lines: int
-    ) -> CaptureResult | None:
+    async def _read(self, window_id: str, lines: int) -> CaptureResult | None:
         result = await self._call(
             "terminal.read", {"terminal": window_id, "lines": lines}
         )
@@ -1213,9 +1207,7 @@ class HcManager:
         assigned = result.get("name") if result else None
         return address, assigned if isinstance(assigned, str) and assigned else name
 
-    async def _try_run(
-        self, params: Mapping[str, object]
-    ) -> tuple[dict | None, bool]:
+    async def _try_run(self, params: Mapping[str, object]) -> tuple[dict | None, bool]:
         """One ``terminal.run``; (result, whether the refusal blamed the name).
 
         Confirmed signals (probed 2026-12-11): ``data.kind == "name_taken"``
@@ -1301,7 +1293,9 @@ class HcManager:
                             for event in await self._reprime_statuses(watched):
                                 yield event
                             continue
-                        for event in translate_event(obj, watched, self._provider_cache):
+                        for event in translate_event(
+                            obj, watched, self._provider_cache
+                        ):
                             yield event
             except (OSError, SocketRpcError, HcError, ValueError) as exc:
                 # ValueError mirrors _SOCKET_FAILURES: an unresolvable socket
@@ -1387,9 +1381,7 @@ class HcManager:
             except HcMalformedLabelError:
                 return None
             owner = labelled or (
-                self._derived_owner(core, record.address)
-                if core is not None
-                else None
+                self._derived_owner(core, record.address) if core is not None else None
             )
             if owner is None:
                 return None
@@ -1435,9 +1427,7 @@ class HcManager:
             return False
         result = payload.get("result")
         labels = result.get("labels") if isinstance(result, dict) else None
-        echoed = (
-            labels.get(HC_TOPIC_LABEL_KEY) if isinstance(labels, dict) else None
-        )
+        echoed = labels.get(HC_TOPIC_LABEL_KEY) if isinstance(labels, dict) else None
         if (
             witness is None
             or echoed != value
@@ -1454,7 +1444,7 @@ class HcManager:
     async def topic_mark_endpoint_scope(self) -> str | None:
         try:
             path = await self._resolve_socket_path()
-        except (HcError, ValueError):
+        except HcError, ValueError:
             return None
         return native_process.inspect_endpoint_scope(
             path, backend="hc", binary=self._binary

@@ -54,7 +54,7 @@ def native_version_matches(backend: str, binary: str | Path) -> bool:
             timeout=3,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return False
     return not version.returncode and version.stdout.strip() == (
         f"{backend} {_NATIVE_VERSIONS[backend]}"
@@ -541,8 +541,7 @@ def valid_saved_witness(witness: TopicMarkWriteWitness) -> bool:
         platform not in {"darwin", "linux"}
         or (platform == "linux" and witness.backend == "agterm")
         or witness.backend not in _NATIVE_VERSIONS
-        or ((witness.backend in _SOCKET_DIRECT_BACKENDS)
-            != (witness.pin_path is None))
+        or ((witness.backend in _SOCKET_DIRECT_BACKENDS) != (witness.pin_path is None))
         or not _NONCE_RE.fullmatch(witness.dispatch_id)
         or type(witness.native_pid) is not int
         or not 0 < witness.native_pid <= _MAX_PID

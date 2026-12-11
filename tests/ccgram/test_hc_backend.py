@@ -308,8 +308,10 @@ def _hello(generation: int = 1) -> dict:
 
 
 def _listing(*records: dict) -> FakeHc:
-    return FakeHc().on("hello", _hello()).on(
-        "terminal.list", {"terminals": list(records), "hidden_finished": 0}
+    return (
+        FakeHc()
+        .on("hello", _hello())
+        .on("terminal.list", {"terminals": list(records), "hidden_finished": 0})
     )
 
 
@@ -408,8 +410,10 @@ class TestListingProjection:
 
     async def test_malformed_record_keeps_reconciliation_unknown(self) -> None:
         for broken in ({"address": "t1", "state": "weird"}, "not-a-record", None):
-            fake = FakeHc().on("hello", _hello()).on(
-                "terminal.list", {"terminals": [broken]}
+            fake = (
+                FakeHc()
+                .on("hello", _hello())
+                .on("terminal.list", {"terminals": [broken]})
             )
             manager = _manager(fake)
             assert await manager.list_windows_for_reconciliation() is None
@@ -472,7 +476,8 @@ class TestListingProjection:
         )
         assert events == ()
         assert not any(
-            key[0] == "t1" for key in manager._provider_cache  # noqa: SLF001
+            key[0] == "t1"
+            for key in manager._provider_cache  # noqa: SLF001
         )
 
         fake.results["terminal.list"] = {
@@ -574,9 +579,7 @@ class TestSendMatrix:
         }
 
     async def test_literal_send_error_fails(self) -> None:
-        fake = FakeHc().on(
-            "terminal.send", SocketRpcError("refuses a blocked program")
-        )
+        fake = FakeHc().on("terminal.send", SocketRpcError("refuses a blocked program"))
         assert await _manager(fake).send("t1", "hi") is False
 
     async def test_enter_false_types_per_character_keys(self) -> None:
@@ -619,7 +622,10 @@ class TestSendMatrix:
 
     async def test_enter_false_types_probed_punctuation(self) -> None:
         fake = FakeHc().on("terminal.keys", {"turn": 0})
-        assert await _manager(fake).send("t1", "a-b.c'd,e;f/g=h[i]j`k", enter=False) is True
+        assert (
+            await _manager(fake).send("t1", "a-b.c'd,e;f/g=h[i]j`k", enter=False)
+            is True
+        )
         assert fake.params("terminal.keys") == {
             "terminal": "t1",
             "keys": list("a-b.c'd,e;f/g=h[i]j`k"),
@@ -659,10 +665,11 @@ class TestSendMatrix:
 
     async def test_enter_appends_the_enter_key(self) -> None:
         fake = FakeHc().on("terminal.keys", {"turn": 0})
-        assert (
-            await _manager(fake).send("t1", "Up", enter=True, literal=False) is True
-        )
-        assert fake.params("terminal.keys") == {"terminal": "t1", "keys": ["up", "enter"]}
+        assert await _manager(fake).send("t1", "Up", enter=True, literal=False) is True
+        assert fake.params("terminal.keys") == {
+            "terminal": "t1",
+            "keys": ["up", "enter"],
+        }
 
     async def test_pane_refusals(self) -> None:
         fake = FakeHc().on("terminal.send", {"turn": 1})

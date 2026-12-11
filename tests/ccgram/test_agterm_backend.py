@@ -1636,7 +1636,10 @@ async def test_rejects_hc_shaped_terminal_addresses() -> None:
         raise AssertionError(f"foreign window reached agterm runner: {list(args)}")
 
     manager = AgtermManager(
-        socket_path="/tmp/agterm.sock", runner=refuse, own_session_id="", workspaces=None
+        socket_path="/tmp/agterm.sock",
+        runner=refuse,
+        own_session_id="",
+        workspaces=None,
     )
     assert await window_presence("t99", manager) is None
     assert await window_snapshot("t99", manager) == (False, None)

@@ -69,7 +69,9 @@ def _sources() -> dict[Path, str]:
 def test_address_grammar_has_exactly_one_owner() -> None:
     sources = _sources()
     definitions = [
-        path for path, source in sources.items() if "def is_hc_terminal_address(" in source
+        path
+        for path, source in sources.items()
+        if "def is_hc_terminal_address(" in source
     ]
     assert definitions == [SRC / "hc_targets.py"]
 
@@ -120,9 +122,9 @@ def test_backend_name_literals_are_sanctioned() -> None:
 
 def test_every_creation_path_scrubs_foreign_identity_vars() -> None:
     source = (SRC / "multiplexer" / "hc.py").read_text()
-    spawn_section = source[source.index("async def _spawn_terminal") : source.index(
-        "async def _try_run"
-    )]
+    spawn_section = source[
+        source.index("async def _spawn_terminal") : source.index("async def _try_run")
+    ]
     assert '"terminal.run"' in source
     assert "IDENTITY_SCRUB_ENV" in spawn_section
     # The scrub table is DERIVED from the resolver's single identity-var

@@ -454,9 +454,7 @@ class _NeverCallHcTransport:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def __call__(
-        self, _socket_path: str, method: str, _params: object
-    ) -> dict:
+    async def __call__(self, _socket_path: str, method: str, _params: object) -> dict:
         self.calls += 1
         raise AssertionError(f"foreign window reached hc transport: {method}")
 

@@ -9,4 +9,10 @@ from .jsonrpc_socket import (
 
 HerdrSocketError = SocketRpcError
 
-__all__ = ["MAX_FRAME_BYTES", "HerdrSocketError", "SocketRpcError", "request", "request_sync"]
+__all__ = [
+    "MAX_FRAME_BYTES",
+    "HerdrSocketError",
+    "SocketRpcError",
+    "request",
+    "request_sync",
+]
