@@ -1723,3 +1723,31 @@ def test_pi_non_object_hooks_uses_flat_events(tmp_path, monkeypatch, nested_valu
     assert removed["hookRunner"] == settings["hookRunner"]
     assert _hook_status("pi") == 1
     assert _check_hooks("pi")[0] == "fail"
+
+
+class TestHcTerminalCoreFence:
+    """The hook must not claim an address on a core the bridge did not pin."""
+
+    def test_a_foreign_core_skips_the_terminal_probe(self, monkeypatch) -> None:
+        from ccgram import hook
+
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc-test.sock")
+        monkeypatch.setattr(hook, "core_matches_pin", lambda _socket, _store: False)
+
+        def no_probe(*_args, **_kwargs):
+            raise AssertionError("terminal.get sent to a foreign core")
+
+        monkeypatch.setattr(hook.jsonrpc_socket, "request_sync", no_probe)
+        assert hook._resolve_hc_terminal("t3") is None
+
+    def test_the_pinned_core_resolves_the_terminal(self, monkeypatch) -> None:
+        from ccgram import hook
+
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc-test.sock")
+        monkeypatch.setattr(hook, "core_matches_pin", lambda _socket, _store: True)
+        monkeypatch.setattr(
+            hook.jsonrpc_socket,
+            "request_sync",
+            lambda *_a, **_k: {"result": {"state": "live", "name": "api"}},
+        )
+        assert hook._resolve_hc_terminal("t3") == ("t3", "api")

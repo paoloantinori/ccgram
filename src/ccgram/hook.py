@@ -36,6 +36,7 @@ from ccgram.hooks.model import HookAdapter, NormalizedHookEvent, ProviderName
 from ccgram.multiplexer import get_multiplexer
 from ccgram.multiplexer import herdr_socket, jsonrpc_socket
 from ccgram.multiplexer.agterm_panes import hook_pane
+from ccgram.multiplexer.hc_core_pin import CorePinStore, core_matches_pin
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 from ccgram.multiplexer.self_identify import resolve_self_identity
 
@@ -1657,6 +1658,11 @@ def _resolve_hc_terminal(address: str) -> tuple[str, str] | None:
         socket_path = resolve_socket_path(os.environ)
     except HcUnresolvedSocketError as exc:
         logger.warning("hc socket resolution failed for terminal %s: %s", address, exc)
+        return None
+    if not core_matches_pin(socket_path, CorePinStore()):
+        # A bridge pinned a different core: this address may collide with a
+        # binding of the pinned core, so the hook must not claim it.
+        logger.warning("hc core does not match the bridge pin; skipping %s", address)
         return None
     try:
         envelope = jsonrpc_socket.request_sync(

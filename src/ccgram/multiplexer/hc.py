@@ -72,7 +72,12 @@ from .base import (
     WindowRef,
     WorkspaceRef,
 )
-from .hc_core_pin import CorePinError, CorePinStore, extract_core_id
+from .hc_core_pin import (
+    CorePinError,
+    CorePinStore,
+    core_mismatch_remedy,
+    extract_core_id,
+)
 from .hc_events import (
     is_hc_subscribed_sentinel,
     open_event_stream,
@@ -240,9 +245,10 @@ class HcCoreMismatchError(HcError):
 # One name so the seam's failure contract is spelled once.
 _SOCKET_FAILURES = (SocketRpcError, HcError, ValueError, OSError)
 
-# Methods that only read: a cached core verification may cover them. Every
-# other method (sends, keys, kill, rm, run, label writes, anything unknown)
-# re-verifies with a fresh ``hello`` on every call.
+# Methods that only read. They are fenced like every other method but never
+# create the core pin: only what the bridge alone issues (sends, keys, kill,
+# rm, run, label writes, the event stream, anything unknown) pins on first
+# contact, so ``ccgram status`` or doctor cannot pin a core by accident.
 _READ_ONLY_METHODS = frozenset({"terminal.list", "terminal.get", "terminal.read"})
 
 
@@ -463,10 +469,10 @@ class HcManager:
         ).casefold()
         self._provider_cache: dict[tuple[str, tuple[str, ...]], str] = {}
         self._owner_cache: dict[tuple[str, str], str] = {}
-        self._core_identity: str | None = None
         self._core_pin = core_pin or CorePinStore()
-        self._core_verified = False
-        self._mismatch_logged = False
+        # The core id of the last successful pin check, None while unverified.
+        self._verified_core: str | None = None
+        self._logged_mismatch: tuple[str, str] | None = None
 
     # ── transport plumbing (private) ───────────────────────────────────
 
@@ -498,82 +504,75 @@ class HcManager:
         return result if isinstance(result, dict) else None
 
     async def _hello(self) -> dict | None:
-        """One ``hello``; caches the core identity used for mark owners."""
-        result = await self._call("hello", {})
-        if result is None:
-            return None
-        core_id = extract_core_id(result)
-        if core_id is not None:
-            self._core_identity = core_id
-        return result
+        """One unfenced ``hello``: reachability only, never an identity."""
+        return await self._call("hello", {})
 
     async def _guarded(self, method: str, params: Mapping[str, object]) -> dict:
         """The one door to the raw transport, behind the core identity fence.
 
-        Every method except ``hello`` first requires the daemon to be the
-        pinned core. Any failure drops the cached verification, so a core
-        swapped behind a failure is caught on the next call.
+        Every method except ``hello`` is preceded by a fresh identity check.
+        There is deliberately no cached verification: each call opens its own
+        connection, so a wiped core restarted between two polls fails no call
+        and a cache would let it answer (a confirmed ``not_found`` from the
+        new core would read as the old terminal's death). One ``hello`` costs
+        about 0.2 ms on the unix socket (measured 2026-12-11).
         """
         if method != "hello":
-            await self._require_pinned_core(fresh=method not in _READ_ONLY_METHODS)
-        try:
-            return await self._transport(
-                await self._resolve_socket_path(), method, params
-            )
-        except BaseException:
-            self._core_verified = False
-            raise
+            await self._require_pinned_core(may_pin=method not in _READ_ONLY_METHODS)
+        return await self._transport(await self._resolve_socket_path(), method, params)
 
-    async def _require_pinned_core(self, *, fresh: bool) -> None:
+    async def _require_pinned_core(self, *, may_pin: bool) -> None:
         """Fail closed unless the answering core is the pinned one.
 
-        Pins the observed id on first contact. A cached verification is
-        honoured only when *fresh* is False.
+        With no pin yet, *may_pin* callers (mutations and the event stream,
+        which only the bridge issues) pin the observed id; reads pass unpinned
+        so a diagnostic CLI never pins.
 
         Raises:
             HcCoreMismatchError: the core id differs from the pin.
             HcError: no core id, an unreadable pin, or a failed hello.
         """
-        if not fresh and self._core_verified:
-            return
-        self._core_verified = False
-        payload = await self._transport(await self._resolve_socket_path(), "hello", {})
+        self._verified_core = None
+        socket_path = await self._resolve_socket_path()
+        payload = await self._transport(socket_path, "hello", {})
         observed = extract_core_id(payload.get("result"))
         if observed is None:
             raise HcError("hc hello carried no core id; refusing to act")
         try:
             pinned = self._core_pin.read()
-            if pinned is None:
+            if pinned is None and may_pin:
                 self._core_pin.write(observed)
-                pinned = observed
         except CorePinError as exc:
             raise HcError(f"hc core pin unusable: {exc}") from exc
-        if pinned != observed:
-            self._log_mismatch(pinned, observed)
+        if pinned is not None and pinned != observed:
+            self._log_mismatch(pinned, observed, socket_path)
             raise HcCoreMismatchError(
-                f"hc core identity changed: pinned {pinned}, observed {observed}"
+                f"hc core identity changed (pinned {pinned}, observed "
+                f"{observed}); run ccgram doctor"
             )
-        self._core_identity = observed
-        self._core_verified = True
+        self._verified_core = observed
 
-    def _log_mismatch(self, pinned: str, observed: str) -> None:
-        if self._mismatch_logged:
+    def _log_mismatch(self, pinned: str, observed: str, socket_path: str) -> None:
+        """Warn once per distinct mismatch; repeats stay at debug."""
+        if self._logged_mismatch == (pinned, observed):
             logger.debug("hc core identity mismatch", pinned=pinned, observed=observed)
             return
-        self._mismatch_logged = True
+        self._logged_mismatch = (pinned, observed)
         logger.warning(
-            "hc core identity changed; refusing every hc call. The pinned core's "
-            "terminals are gone: delete the topics bound to hc terminals, then "
-            "remove the pin file and restart the bridge",
+            "hc core identity changed; refusing every hc call",
+            remedy=core_mismatch_remedy(self._core_pin.path, socket_path),
             pinned=pinned,
             observed=observed,
-            pin_path=str(self._core_pin.path),
         )
 
     async def _core_identity_or_none(self) -> str | None:
-        if self._core_identity is None:
-            await self._hello()
-        return self._core_identity
+        """The pinned-and-verified core id for mark owners, None when unknown."""
+        if self._verified_core is None:
+            try:
+                await self._require_pinned_core(may_pin=False)
+            except _SOCKET_FAILURES:
+                return None
+        return self._verified_core
 
     def _derived_owner(self, core: str, address: str) -> str:
         """Memoized ``derive_topic_owner`` (deterministic per core+address)."""
@@ -1229,6 +1228,8 @@ class HcManager:
         name = params.get("name")
         try:
             payload = await self._guarded("terminal.run", params)
+        except HcCoreMismatchError:
+            raise
         except _SOCKET_FAILURES as exc:
             blamed = _refusal_blames_the_name(
                 exc, name if isinstance(name, str) else ""
@@ -1292,7 +1293,7 @@ class HcManager:
         while True:
             try:
                 path = await self._resolve_socket_path()
-                await self._require_pinned_core(fresh=True)
+                await self._require_pinned_core(may_pin=True)
                 async with contextlib.aclosing(self._open_stream(path)) as stream:
                     async for obj in stream:
                         if is_hc_subscribed_sentinel(obj):
@@ -1412,7 +1413,7 @@ class HcManager:
         witness: TopicMarkWriteWitness | None = None
         try:
             path = await self._resolve_socket_path()
-            await self._require_pinned_core(fresh=True)
+            await self._require_pinned_core(may_pin=True)
 
             def before_send(connection: socket.socket) -> None:
                 nonlocal witness
@@ -1431,7 +1432,6 @@ class HcManager:
                 before_send=before_send,
             )
         except _SOCKET_FAILURES:
-            self._core_verified = False
             return False
         result = payload.get("result")
         labels = result.get("labels") if isinstance(result, dict) else None

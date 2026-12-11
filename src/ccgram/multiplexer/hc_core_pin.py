@@ -4,7 +4,8 @@ hc addresses (``t7``) are unique only within one herdr-core instance, and the
 core's ``hello`` identity changes when its state is wiped, after which
 addresses restart from ``t1``. A persisted ``hc:t7`` binding must therefore
 never act on a terminal of a different core. The pin records the core id seen
-on first contact so the backend can compare it before every socket call.
+by the bridge's first mutating contact so the backend can compare it before
+every socket call other than ``hello`` itself.
 """
 
 from __future__ import annotations
@@ -14,9 +15,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..utils import atomic_write_json, ccgram_dir
-from .jsonrpc_socket import request_sync
+from .jsonrpc_socket import SocketRpcError, request_sync
 
-__all__ = ["CorePinError", "CorePinStore", "extract_core_id", "probe_core_fence"]
+__all__ = [
+    "CorePinError",
+    "CorePinStore",
+    "core_matches_pin",
+    "core_mismatch_remedy",
+    "extract_core_id",
+    "probe_core_fence",
+]
 
 _PIN_FILENAME = "hc_core_pin.json"
 _PIN_KEY = "core_id"
@@ -54,7 +62,7 @@ class CorePinStore:
             raw = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise CorePinError(f"cannot read core pin {path}: {exc}") from exc
         try:
             data = json.loads(raw)
@@ -76,6 +84,30 @@ class CorePinStore:
             raise CorePinError(f"core pin {path} did not persist")
 
 
+def core_mismatch_remedy(pin_path: Path, socket_path: str) -> str:
+    """The operator remedy for a changed core, shared by the log and doctor."""
+    return (
+        f"First check that {socket_path} is the hc socket the bridge is meant "
+        "to use. If that core's state was really reset, its terminals are "
+        "gone: delete the topics bound to hc terminals, then remove "
+        f"{pin_path} and restart the bridge"
+    )
+
+
+def core_matches_pin(socket_path: str, store: CorePinStore) -> bool:
+    """Whether the core at *socket_path* may be trusted by a one-shot caller.
+
+    True with no pin (no bridge has bound anything under hc yet). With a
+    pin, True only when one ``hello`` reports the pinned id; any failure is
+    False (fail closed). Never writes the pin.
+    """
+    try:
+        pinned, observed = probe_core_fence(socket_path, store, skip_unpinned=True)
+    except (CorePinError, SocketRpcError, OSError, ValueError):
+        return False
+    return pinned is None or pinned == observed
+
+
 def extract_core_id(hello_result: object) -> str | None:
     """The ``core.id`` of a ``hello`` result, None when absent or malformed."""
     core = hello_result.get("core") if isinstance(hello_result, Mapping) else None
@@ -84,14 +116,19 @@ def extract_core_id(hello_result: object) -> str | None:
 
 
 def probe_core_fence(
-    socket_path: str, store: CorePinStore
+    socket_path: str, store: CorePinStore, *, skip_unpinned: bool = False
 ) -> tuple[str | None, str | None]:
     """``(pinned, observed)`` from one ``hello``; never writes the pin.
+
+    With *skip_unpinned* an absent pin returns ``(None, None)`` without
+    touching the socket.
 
     Raises:
         CorePinError: the pin file is corrupt.
         SocketRpcError, OSError, ValueError: the socket call failed.
     """
     pinned = store.read()
+    if pinned is None and skip_unpinned:
+        return None, None
     payload = request_sync(socket_path, "hello", {}, timeout=_HELLO_TIMEOUT_SECONDS)
     return pinned, extract_core_id(payload.get("result"))

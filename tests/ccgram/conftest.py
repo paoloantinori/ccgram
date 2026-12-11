@@ -11,6 +11,25 @@ import pytest
 import pytest_asyncio
 
 
+@pytest.fixture(autouse=True)
+def _restore_structlog_config():
+    """Undo any structlog reconfiguration a test leaves behind.
+
+    Entry points under test (the hook, the topic-mark CLI, ``setup_logging``)
+    bind structlog to the ``sys.stderr`` of the moment. When that stream is a
+    per-test capture it is closed at teardown, and every later test in the
+    same worker that logs raises ``I/O operation on closed file``.
+    """
+    import structlog
+
+    saved = structlog.get_config()
+    yield
+    # Put the same objects back (never reset_defaults): loggers bound earlier
+    # hold the original processors list, which capture_logs mutates in place.
+    if structlog.get_config() != saved:
+        structlog.configure(**saved)
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _shutdown_queue_workers():
     """Kill background queue workers created as side-effects of handler calls.

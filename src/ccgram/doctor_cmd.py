@@ -135,16 +135,22 @@ def _check_hc() -> tuple[str, str]:
 def _check_hc_core_fence() -> tuple[str, str]:
     """Compare the hc core identity pin with the daemon's current core id.
 
-    Read-only: it never writes the pin (the bridge pins on first contact).
+    Read-only: it never writes the pin (only the running bridge pins).
     """
     # Lazy: pure helpers; the socket-path resolver and the pin probe.
     from .hc_targets import resolve_socket_path
     # Lazy: the pin lives with the hc backend.
-    from .multiplexer.hc_core_pin import CorePinError, CorePinStore, probe_core_fence
+    from .multiplexer.hc_core_pin import (
+        CorePinError,
+        CorePinStore,
+        core_mismatch_remedy,
+        probe_core_fence,
+    )
 
     store = CorePinStore()
     try:
-        pinned, observed = probe_core_fence(resolve_socket_path(os.environ), store)
+        socket = resolve_socket_path(os.environ)
+        pinned, observed = probe_core_fence(socket, store)
     except CorePinError as exc:
         return _FAIL, f"hc core pin is unusable: {exc}"
     except Exception as exc:  # noqa: BLE001 (surface any socket failure verbatim)
@@ -154,15 +160,15 @@ def _check_hc_core_fence() -> tuple[str, str]:
     if pinned is None:
         return (
             _PASS,
-            f"hc core {observed} is not pinned yet; it pins on first contact",
+            f"hc core {observed} is not pinned yet; the bridge pins it on "
+            "its first write or event subscription",
         )
     if pinned == observed:
         return _PASS, f"hc core identity matches the pin ({observed})"
     return (
         _FAIL,
         f"hc core identity changed: pinned {pinned}, observed {observed}. "
-        "The pinned core's terminals are gone: delete the topics bound to hc "
-        f"terminals, then remove {store.path} and restart the bridge",
+        + core_mismatch_remedy(store.path, socket),
     )
 
 
@@ -610,8 +616,9 @@ def doctor_main(fix: bool = False) -> None:
     elif mux_name == _HC_BACKEND:
         _, _, failed = _run_check(_check_hc)
         has_failures = has_failures or failed
-        _, _, failed = _run_check(_check_hc_core_fence)
-        has_failures = has_failures or failed
+        if not failed:
+            _, _, failed = _run_check(_check_hc_core_fence)
+            has_failures = has_failures or failed
     else:
         _, _, failed = _run_check(_check_tmux)
         has_failures = has_failures or failed
