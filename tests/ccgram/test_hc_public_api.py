@@ -151,8 +151,12 @@ async def test_hello_over_the_socket_and_cached_core_identity(hc_server) -> None
     script["terminal.list"] = ("result", {"terminals": [_term()]})
     windows = await manager.list_windows()
     assert [window.window_id for window in windows] == ["t1"]
-    # hello is fetched once; the listing itself is a single terminal.list.
-    assert [payload["method"] for payload in requests] == ["hello", "terminal.list"]
+    # The listing is one terminal.list behind the fence's own hello.
+    assert [payload["method"] for payload in requests] == [
+        "hello",
+        "hello",
+        "terminal.list",
+    ]
 
 
 async def test_error_envelopes_answer_unknown(hc_server) -> None:

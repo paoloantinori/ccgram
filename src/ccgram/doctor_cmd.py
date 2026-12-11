@@ -132,6 +132,40 @@ def _check_hc() -> tuple[str, str]:
     return _PASS, f"hc server reachable ({socket})"
 
 
+def _check_hc_core_fence() -> tuple[str, str]:
+    """Compare the hc core identity pin with the daemon's current core id.
+
+    Read-only: it never writes the pin (the bridge pins on first contact).
+    """
+    # Lazy: pure helpers; the socket-path resolver and the pin probe.
+    from .hc_targets import resolve_socket_path
+    # Lazy: the pin lives with the hc backend.
+    from .multiplexer.hc_core_pin import CorePinError, CorePinStore, probe_core_fence
+
+    store = CorePinStore()
+    try:
+        pinned, observed = probe_core_fence(resolve_socket_path(os.environ), store)
+    except CorePinError as exc:
+        return _FAIL, f"hc core pin is unusable: {exc}"
+    except Exception as exc:  # noqa: BLE001 (surface any socket failure verbatim)
+        return _FAIL, f"hc core identity could not be read: {exc}"
+    if observed is None:
+        return _FAIL, "hc hello carried no core id; the bridge will refuse to act"
+    if pinned is None:
+        return (
+            _PASS,
+            f"hc core {observed} is not pinned yet; it pins on first contact",
+        )
+    if pinned == observed:
+        return _PASS, f"hc core identity matches the pin ({observed})"
+    return (
+        _FAIL,
+        f"hc core identity changed: pinned {pinned}, observed {observed}. "
+        "The pinned core's terminals are gone: delete the topics bound to hc "
+        f"terminals, then remove {store.path} and restart the bridge",
+    )
+
+
 def _all_hook_commands(settings: dict) -> list[str]:
     """Flatten every hook command string in a Claude ``settings.json``."""
     return [
@@ -575,6 +609,8 @@ def doctor_main(fix: bool = False) -> None:
         has_failures = has_failures or failed
     elif mux_name == _HC_BACKEND:
         _, _, failed = _run_check(_check_hc)
+        has_failures = has_failures or failed
+        _, _, failed = _run_check(_check_hc_core_fence)
         has_failures = has_failures or failed
     else:
         _, _, failed = _run_check(_check_tmux)

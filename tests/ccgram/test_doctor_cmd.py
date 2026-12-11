@@ -9,6 +9,7 @@ from ccgram.doctor_cmd import (
     _check_config_dir,
     _check_draft_streaming,
     _check_hc,
+    _check_hc_core_fence,
     _check_herdr,
     _check_herdr_hook_coexistence,
     _check_hooks,
@@ -712,6 +713,48 @@ class TestCheckHc:
         assert "CCGRAM_HC_SOCKET" in msg
 
 
+class TestCheckHcCoreFence:
+    def _hello(self, monkeypatch, tmp_path, core_id: str | None) -> None:
+        monkeypatch.setenv("CCGRAM_DIR", str(tmp_path))
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        result = {"core": {"id": core_id}} if core_id else {}
+        monkeypatch.setattr(
+            "ccgram.multiplexer.hc_core_pin.request_sync",
+            lambda *_a, **_k: {"result": result},
+        )
+
+    def test_not_pinned_passes_and_never_writes_the_pin(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        self._hello(monkeypatch, tmp_path, "core-1")
+        status, msg = _check_hc_core_fence()
+        assert status == "pass"
+        assert "not pinned" in msg
+        assert not (tmp_path / "hc_core_pin.json").exists()
+
+    def test_match_passes_with_the_id(self, monkeypatch, tmp_path) -> None:
+        self._hello(monkeypatch, tmp_path, "core-1")
+        (tmp_path / "hc_core_pin.json").write_text('{"core_id": "core-1"}')
+        status, msg = _check_hc_core_fence()
+        assert status == "pass"
+        assert "core-1" in msg
+
+    def test_mismatch_fails_with_the_remedy(self, monkeypatch, tmp_path) -> None:
+        self._hello(monkeypatch, tmp_path, "core-2")
+        (tmp_path / "hc_core_pin.json").write_text('{"core_id": "core-1"}')
+        status, msg = _check_hc_core_fence()
+        assert status == "fail"
+        assert "pinned core-1, observed core-2" in msg
+        assert str(tmp_path / "hc_core_pin.json") in msg
+        assert "restart the bridge" in msg
+
+    def test_corrupt_pin_fails(self, monkeypatch, tmp_path) -> None:
+        self._hello(monkeypatch, tmp_path, "core-1")
+        (tmp_path / "hc_core_pin.json").write_text("garbage")
+        status, _msg = _check_hc_core_fence()
+        assert status == "fail"
+
+
 class TestDoctorMainHcMode:
     def test_runs_hc_branch_and_skips_tmux_checks(
         self, tmp_path, monkeypatch, capsys
@@ -725,6 +768,10 @@ class TestDoctorMainHcMode:
         monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: f"/usr/bin/{_cmd}")
         monkeypatch.setattr(
             "ccgram.doctor_cmd._check_hc", lambda: ("pass", "hc server reachable")
+        )
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd._check_hc_core_fence",
+            lambda: ("pass", "hc core identity matches the pin"),
         )
         monkeypatch.setattr(
             "ccgram.doctor_cmd._check_hooks",

@@ -72,6 +72,7 @@ from .base import (
     WindowRef,
     WorkspaceRef,
 )
+from .hc_core_pin import CorePinError, CorePinStore, extract_core_id
 from .hc_events import (
     is_hc_subscribed_sentinel,
     open_event_stream,
@@ -83,6 +84,7 @@ from .topic_mapping import format_agent_topic_prefix
 
 __all__ = [
     "HC_SUPPORTED_GENERATIONS",
+    "HcCoreMismatchError",
     "HcError",
     "HcManager",
     "HcMalformedRecordError",
@@ -228,10 +230,20 @@ class HcError(RuntimeError):
 class HcMalformedRecordError(HcError):
     """A Terminal record is not safe to use as a session target."""
 
+
+class HcCoreMismatchError(HcError):
+    """The daemon answering is not the core the bridge pinned on first contact."""
+
+
 # Everything a transport call can fail with: the socket transport's own error,
 # an unresolvable path, and the JSON/OS failures the default transport wraps.
 # One name so the seam's failure contract is spelled once.
 _SOCKET_FAILURES = (SocketRpcError, HcError, ValueError, OSError)
+
+# Methods that only read: a cached core verification may cover them. Every
+# other method (sends, keys, kill, rm, run, label writes, anything unknown)
+# re-verifies with a fresh ``hello`` on every call.
+_READ_ONLY_METHODS = frozenset({"terminal.list", "terminal.get", "terminal.read"})
 
 
 def _string(value: object) -> str:
@@ -420,6 +432,7 @@ class HcManager:
         transport: HcTransport | None = None,
         stream_opener: HcStreamOpener | None = None,
         own_terminal_id: str | None = None,
+        core_pin: CorePinStore | None = None,
     ) -> None:
         """Build the backend without touching the socket (I/O-free).
 
@@ -434,6 +447,8 @@ class HcManager:
                 the live unix-socket reader (``open_event_stream``).
             own_terminal_id: the terminal the bridge itself runs in, excluded
                 from listings; defaults to ``$HC_TERMINAL_ID``.
+            core_pin: the core identity pin; defaults to
+                ``$CCGRAM_DIR/hc_core_pin.json`` (resolved at first use).
         """
         self._socket_path = socket_path or ""
         # Absolute when resolvable so native attestation subprocesses take the
@@ -449,6 +464,9 @@ class HcManager:
         self._provider_cache: dict[tuple[str, tuple[str, ...]], str] = {}
         self._owner_cache: dict[tuple[str, str], str] = {}
         self._core_identity: str | None = None
+        self._core_pin = core_pin or CorePinStore()
+        self._core_verified = False
+        self._mismatch_logged = False
 
     # ── transport plumbing (private) ───────────────────────────────────
 
@@ -472,9 +490,7 @@ class HcManager:
         error types (the tmux/herdr contract).
         """
         try:
-            payload = await self._transport(
-                await self._resolve_socket_path(), method, params
-            )
+            payload = await self._guarded(method, params)
         except _SOCKET_FAILURES as exc:
             logger.debug("hc call failed", method=method, err=str(exc))
             return None
@@ -486,11 +502,73 @@ class HcManager:
         result = await self._call("hello", {})
         if result is None:
             return None
-        core = result.get("core")
-        core_id = core.get("id") if isinstance(core, Mapping) else None
-        if isinstance(core_id, str) and core_id:
+        core_id = extract_core_id(result)
+        if core_id is not None:
             self._core_identity = core_id
         return result
+
+    async def _guarded(self, method: str, params: Mapping[str, object]) -> dict:
+        """The one door to the raw transport, behind the core identity fence.
+
+        Every method except ``hello`` first requires the daemon to be the
+        pinned core. Any failure drops the cached verification, so a core
+        swapped behind a failure is caught on the next call.
+        """
+        if method != "hello":
+            await self._require_pinned_core(fresh=method not in _READ_ONLY_METHODS)
+        try:
+            return await self._transport(
+                await self._resolve_socket_path(), method, params
+            )
+        except BaseException:
+            self._core_verified = False
+            raise
+
+    async def _require_pinned_core(self, *, fresh: bool) -> None:
+        """Fail closed unless the answering core is the pinned one.
+
+        Pins the observed id on first contact. A cached verification is
+        honoured only when *fresh* is False.
+
+        Raises:
+            HcCoreMismatchError: the core id differs from the pin.
+            HcError: no core id, an unreadable pin, or a failed hello.
+        """
+        if not fresh and self._core_verified:
+            return
+        self._core_verified = False
+        payload = await self._transport(await self._resolve_socket_path(), "hello", {})
+        observed = extract_core_id(payload.get("result"))
+        if observed is None:
+            raise HcError("hc hello carried no core id; refusing to act")
+        try:
+            pinned = self._core_pin.read()
+            if pinned is None:
+                self._core_pin.write(observed)
+                pinned = observed
+        except CorePinError as exc:
+            raise HcError(f"hc core pin unusable: {exc}") from exc
+        if pinned != observed:
+            self._log_mismatch(pinned, observed)
+            raise HcCoreMismatchError(
+                f"hc core identity changed: pinned {pinned}, observed {observed}"
+            )
+        self._core_identity = observed
+        self._core_verified = True
+
+    def _log_mismatch(self, pinned: str, observed: str) -> None:
+        if self._mismatch_logged:
+            logger.debug("hc core identity mismatch", pinned=pinned, observed=observed)
+            return
+        self._mismatch_logged = True
+        logger.warning(
+            "hc core identity changed; refusing every hc call. The pinned core's "
+            "terminals are gone: delete the topics bound to hc terminals, then "
+            "remove the pin file and restart the bridge",
+            pinned=pinned,
+            observed=observed,
+            pin_path=str(self._core_pin.path),
+        )
 
     async def _core_identity_or_none(self) -> str | None:
         if self._core_identity is None:
@@ -712,9 +790,7 @@ class HcManager:
         unconfirmed. Each caller keeps its own polarity for both outcomes.
         """
         try:
-            payload = await self._transport(
-                await self._resolve_socket_path(), method, {"terminal": address}
-            )
+            payload = await self._guarded(method, {"terminal": address})
         except _SOCKET_FAILURES as exc:
             if _names_absence(exc, address):
                 return None, True
@@ -1152,9 +1228,7 @@ class HcManager:
         """
         name = params.get("name")
         try:
-            payload = await self._transport(
-                await self._resolve_socket_path(), "terminal.run", params
-            )
+            payload = await self._guarded("terminal.run", params)
         except _SOCKET_FAILURES as exc:
             blamed = _refusal_blames_the_name(
                 exc, name if isinstance(name, str) else ""
@@ -1184,11 +1258,7 @@ class HcManager:
         """Best-effort kill then rm of exactly the created terminal."""
         for method in ("terminal.kill", "terminal.rm"):
             with contextlib.suppress(Exception):
-                await self._transport(
-                    await self._resolve_socket_path(),
-                    method,
-                    {"terminal": address},
-                )
+                await self._guarded(method, {"terminal": address})
 
     async def create_worktree_window(
         self,
@@ -1222,6 +1292,7 @@ class HcManager:
         while True:
             try:
                 path = await self._resolve_socket_path()
+                await self._require_pinned_core(fresh=True)
                 async with contextlib.aclosing(self._open_stream(path)) as stream:
                     async for obj in stream:
                         if is_hc_subscribed_sentinel(obj):
@@ -1341,6 +1412,7 @@ class HcManager:
         witness: TopicMarkWriteWitness | None = None
         try:
             path = await self._resolve_socket_path()
+            await self._require_pinned_core(fresh=True)
 
             def before_send(connection: socket.socket) -> None:
                 nonlocal witness
@@ -1359,6 +1431,7 @@ class HcManager:
                 before_send=before_send,
             )
         except _SOCKET_FAILURES:
+            self._core_verified = False
             return False
         result = payload.get("result")
         labels = result.get("labels") if isinstance(result, dict) else None

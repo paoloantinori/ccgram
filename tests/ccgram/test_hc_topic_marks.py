@@ -15,6 +15,7 @@ import pytest
 
 from ccgram.multiplexer import native_process
 from ccgram.multiplexer.hc import HcManager
+from ccgram.multiplexer.hc_core_pin import CorePinStore
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 from ccgram.hc_targets import HC_TOPIC_LABEL_KEY, encode_topic_label
 from _topic_mark_helpers import RecordingTopicMarkGuard
@@ -231,7 +232,7 @@ async def test_hc_mark_round_trip_preserves_labels_and_is_idempotent(
 
 
 async def test_hc_mark_owner_is_derived_from_the_hello_core_identity(
-    native_factory,
+    native_factory, tmp_path
 ) -> None:
     native = await native_factory()
     first = await native.window()
@@ -241,7 +242,10 @@ async def test_hc_mark_owner_is_derived_from_the_hello_core_identity(
     # store with a different hello proves the derivation input.
     native.core_id = "core-2"
     other = HcManager(
-        socket_path="/tmp/another-hc.sock", transport=native, binary="/forbidden-hc"
+        socket_path="/tmp/another-hc.sock",
+        transport=native,
+        binary="/forbidden-hc",
+        core_pin=CorePinStore(tmp_path / "other-pin.json"),
     )
     second = await other.list_windows_for_reconciliation()
     assert second is not None

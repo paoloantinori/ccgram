@@ -49,6 +49,20 @@ def _clean_reaction_dedupe_cache():
 
 
 @pytest.fixture(autouse=True)
+def _clean_hc_core_pin():
+    """Drop the hc core identity pin so no test inherits another's pinned core.
+
+    ``CCGRAM_DIR`` is one session-wide temp directory, and the first hc call
+    in a process pins the core id it sees there; a later test that answers
+    with a different core would read as a core swap.
+    """
+    from ccgram.utils import ccgram_dir
+
+    (ccgram_dir() / "hc_core_pin.json").unlink(missing_ok=True)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _clean_provider_env(monkeypatch):
     """Remove CCGRAM_*_COMMAND env vars so tests use provider defaults."""
     for key in list(os.environ):

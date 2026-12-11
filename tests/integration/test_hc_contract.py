@@ -25,6 +25,7 @@ import pytest
 
 from ccgram.hc_targets import resolve_socket_path
 from ccgram.multiplexer.hc import HcError, HcManager
+from ccgram.multiplexer.hc_core_pin import CorePinStore
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError, request
 from ccgram.topic_mark_types import TopicMarkWriteWitness
 
@@ -48,12 +49,15 @@ class _Guard:
 
 
 @pytest.fixture
-async def hc():
+async def hc(tmp_path):
     try:
         socket_path = resolve_socket_path(os.environ)
     except ValueError:
         pytest.skip("hc socket not resolvable (set CCGRAM_HC_SOCKET)")
-    manager = HcManager(socket_path=socket_path)
+    # Isolated pin: the live legs must never pin the operator's real directory.
+    manager = HcManager(
+        socket_path=socket_path, core_pin=CorePinStore(tmp_path / "hc_core_pin.json")
+    )
     try:
         await manager.ensure_session()
     except HcError as exc:

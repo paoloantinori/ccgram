@@ -25,6 +25,7 @@ from ccgram.multiplexer.hc import (
     HcManager,
     IDENTITY_SCRUB_ENV,
 )
+from ccgram.multiplexer.hc_core_pin import CorePinError, CorePinStore
 from ccgram.multiplexer.hc_events import translate_event
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 
@@ -213,7 +214,8 @@ class FakeHc:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, object]]] = []
-        self.results: dict[str, object] = {}
+        # The core identity fence verifies with a hello before every call.
+        self.results: dict[str, object] = {"hello": _hello()}
 
     def on(self, method: str, result: object) -> "FakeHc":
         self.results[method] = result
@@ -239,12 +241,29 @@ class FakeHc:
         return next(params for name, params in self.calls if name == method)
 
 
-def _manager(fake: FakeHc, *, own_terminal_id: str = "") -> HcManager:
+class MemoryPin(CorePinStore):
+    """In-memory pin store: tests never touch the real ~/.ccgram."""
+
+    def __init__(self, pinned: str | None = None) -> None:
+        super().__init__()
+        self.pinned = pinned
+
+    def read(self) -> str | None:
+        return self.pinned
+
+    def write(self, core_id: str) -> None:
+        self.pinned = core_id
+
+
+def _manager(
+    fake: FakeHc, *, own_terminal_id: str = "", pin: CorePinStore | None = None
+) -> HcManager:
     return HcManager(
         socket_path="/tmp/hc-test.sock",
         transport=fake,
         own_terminal_id=own_terminal_id,
         binary="forbidden-hc",
+        core_pin=pin if pin is not None else MemoryPin(),
     )
 
 
@@ -365,9 +384,9 @@ class TestListingProjection:
         # Unmarked healthy terminals expose the derived owner (herdr parity).
         assert by_id["t1"].topic_marked is False
         assert by_id["t1"].topic_mark_owner
-        # Each listing is one fresh terminal.list; hello is a one-time fetch
-        # shared by both (the core identity for derived owners).
-        assert fake.methods() == ["terminal.list", "hello", "terminal.list"]
+        # Each listing is one fresh terminal.list; the fence's hello verifies
+        # the core once and the cached verification covers the second read.
+        assert fake.methods() == ["hello", "terminal.list", "terminal.list"]
 
     async def test_display_name_composition(self) -> None:
         fake = _listing(_term("t1", name="myagent", argv=("claude",)))
@@ -879,10 +898,15 @@ class TestCreateTopicTarget:
             await _manager(fake).create_topic_target(
                 str(tmp_path), launch_command="claude", workspace_id=None
             )
+        # Mutating calls re-verify with a fresh hello; the get read rides the
+        # verification the run just made.
         assert fake.methods() == [
+            "hello",
             "terminal.run",
             "terminal.get",
+            "hello",
             "terminal.kill",
+            "hello",
             "terminal.rm",
         ]
         assert fake.params("terminal.kill") == {"terminal": "t9"}
@@ -1055,3 +1079,151 @@ class TestFindWindowById:
         assert await manager.find_window_by_id("t2") is None
         broken = FakeHc().on("terminal.list", SocketRpcError("down"))
         assert await _manager(broken).find_window_by_id("t1") is None
+
+
+# ── core identity fence ────────────────────────────────────────────────
+
+
+def _other_core() -> dict:
+    return {"core": {"id": "core-2", "name": "bird"}, "generation": 1}
+
+
+def _fenced(pinned: str | None = "core-1") -> tuple[FakeHc, HcManager, MemoryPin]:
+    fake = _listing(_term("t1"))
+    fake.on("terminal.get", _term("t1"))
+    fake.on("terminal.send", {})
+    fake.on("terminal.keys", {})
+    fake.on("terminal.kill", {})
+    fake.on("terminal.run", _term("t9"))
+    pin = MemoryPin(pinned)
+    return fake, _manager(fake, pin=pin), pin
+
+
+class TestCoreIdentityFence:
+    async def test_first_contact_pins_the_observed_core(self) -> None:
+        fake, manager, pin = _fenced(pinned=None)
+        assert await manager.list_windows_for_reconciliation() is not None
+        assert pin.pinned == "core-1"
+
+    async def test_mismatch_fails_closed_everywhere(self, tmp_path) -> None:
+        fake, manager, _pin = _fenced()
+        fake.on("hello", _other_core())
+        assert await manager.list_windows_for_reconciliation() is None
+        assert await manager.list_windows() == []
+        assert await manager.window_exists("t1") is None
+        assert await manager.send("t1", "hi") is False
+        assert await manager.kill_window("t1") is False
+        assert await manager.rename_window("t1", "x") is False
+        with pytest.raises(HcError):
+            await manager.create_topic_target(
+                str(tmp_path), launch_command="claude", workspace_id=None
+            )
+        assert set(fake.methods()) == {"hello"}
+
+    async def test_mismatch_warning_is_logged_once(self) -> None:
+        from structlog.testing import capture_logs
+
+        fake, manager, _pin = _fenced()
+        fake.on("hello", _other_core())
+        with capture_logs() as logs:
+            for _ in range(3):
+                await manager.list_windows()
+        warnings = [log for log in logs if log["log_level"] == "warning"]
+        assert len(warnings) == 1
+        assert warnings[0]["pinned"] == "core-1"
+        assert warnings[0]["observed"] == "core-2"
+
+    async def test_cached_read_skips_hello_but_a_mutation_always_verifies(
+        self,
+    ) -> None:
+        fake, manager, _pin = _fenced()
+        await manager.list_windows()
+        await manager.list_windows()
+        assert fake.methods().count("hello") == 1
+        assert await manager.send("t1", "a") is True
+        assert await manager.send("t1", "b") is True
+        assert fake.methods().count("hello") == 3
+
+    async def test_a_transport_failure_drops_the_cached_verification(self) -> None:
+        fake, manager, _pin = _fenced()
+        assert await manager.list_windows_for_reconciliation() is not None
+        fake.on("terminal.list", SocketRpcError("down"))
+        assert await manager.list_windows_for_reconciliation() is None
+        fake.on("terminal.list", {"terminals": []})
+        fake.on("hello", _other_core())
+        assert await manager.list_windows_for_reconciliation() is None
+        assert fake.methods().count("terminal.list") == 2
+
+    async def test_watch_events_never_opens_the_stream_on_mismatch(
+        self, monkeypatch
+    ) -> None:
+        import asyncio
+
+        from ccgram.multiplexer import hc as hc_module
+
+        monkeypatch.setattr(hc_module, "_STREAM_BACKOFF_BASE", 0.01)
+        fake, _unused, pin = _fenced()
+        fake.on("hello", _other_core())
+        opened: list[str] = []
+
+        def opener(path: str):
+            opened.append(path)
+            raise AssertionError("stream opened against a foreign core")
+
+        manager = HcManager(
+            socket_path="/tmp/hc-test.sock",
+            transport=fake,
+            stream_opener=opener,
+            core_pin=pin,
+            own_terminal_id="",
+        )
+        stream = manager.watch_events(["t1"])
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(stream.__anext__(), timeout=0.2)
+        await stream.aclose()
+        assert opened == []
+
+    async def test_hello_without_a_core_id_fails_closed(self) -> None:
+        fake, manager, pin = _fenced(pinned=None)
+        fake.on("hello", {"generation": 1})
+        assert await manager.list_windows_for_reconciliation() is None
+        assert pin.pinned is None
+        assert "terminal.list" not in fake.methods()
+
+    async def test_corrupt_pin_file_fails_closed(self, tmp_path) -> None:
+        pin_path = tmp_path / "hc_core_pin.json"
+        pin_path.write_text("{not json")
+        fake = _listing(_term("t1"))
+        manager = _manager(fake, pin=CorePinStore(pin_path))
+        assert await manager.list_windows_for_reconciliation() is None
+        assert "terminal.list" not in fake.methods()
+        assert pin_path.read_text() == "{not json"
+
+    async def test_ensure_session_does_not_pin_or_raise_on_mismatch(self) -> None:
+        fake, manager, pin = _fenced()
+        fake.on("hello", _other_core())
+        await manager.ensure_session()
+        assert pin.pinned == "core-1"
+        pin.pinned = None
+        await manager.ensure_session()
+        assert pin.pinned is None
+
+
+class TestCorePinStore:
+    def test_round_trip_and_absent(self, tmp_path) -> None:
+        store = CorePinStore(tmp_path / "sub" / "pin.json")
+        assert store.read() is None
+        store.write("core-9")
+        assert store.read() == "core-9"
+
+    @pytest.mark.parametrize("content", ["[]", '{"core_id": ""}', "garbage"])
+    def test_untrusted_content_raises(self, tmp_path, content: str) -> None:
+        path = tmp_path / "pin.json"
+        path.write_text(content)
+        with pytest.raises(CorePinError):
+            CorePinStore(path).read()
+
+    def test_default_path_resolves_lazily(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("CCGRAM_DIR", str(tmp_path))
+        store = CorePinStore()
+        assert store.path == tmp_path / "hc_core_pin.json"
