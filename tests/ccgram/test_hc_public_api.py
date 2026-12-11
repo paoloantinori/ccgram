@@ -19,9 +19,6 @@ import pytest
 from ccgram.multiplexer import hc as hc_module
 from ccgram.multiplexer.hc import HcError, HcManager
 
-Handler = tuple[str, object]  # ("result", obj) | ("error", message) | stream spec
-
-
 def _response(payload: dict, result: object) -> dict:
     return {"id": payload["id"], "result": result}
 

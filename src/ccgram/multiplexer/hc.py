@@ -199,6 +199,11 @@ class HcError(RuntimeError):
 class HcMalformedRecordError(HcError):
     """A Terminal record is not safe to use as a session target."""
 
+# Everything a transport call can fail with: the socket transport's own error,
+# an unresolvable path, and the JSON/OS failures the default transport wraps.
+# One name so the seam's failure contract is spelled once.
+_SOCKET_FAILURES = (SocketRpcError, HcError, ValueError, OSError)
+
 
 def _string(value: object) -> str:
     return value if isinstance(value, str) else ""
@@ -407,7 +412,7 @@ class HcManager:
             payload = await self._transport(
                 await self._resolve_socket_path(), method, params
             )
-        except (SocketRpcError, HcError, ValueError, OSError) as exc:
+        except _SOCKET_FAILURES as exc:
             logger.debug("hc call failed", method=method, err=str(exc))
             return None
         result = payload.get("result")
@@ -621,7 +626,7 @@ class HcManager:
                 "terminal.get",
                 {"terminal": window_id},
             )
-        except (SocketRpcError, HcError, ValueError, OSError) as exc:
+        except _SOCKET_FAILURES as exc:
             if _names_absence(exc, window_id):
                 return False
             logger.debug("hc existence probe failed", window_id=window_id, err=str(exc))
@@ -882,7 +887,7 @@ class HcManager:
                 "terminal.kill",
                 {"terminal": window_id},
             )
-        except (SocketRpcError, HcError, ValueError, OSError) as exc:
+        except _SOCKET_FAILURES as exc:
             if _names_absence(exc, window_id):
                 return True
             logger.debug("hc kill failed", window_id=window_id, err=str(exc))
@@ -1029,7 +1034,7 @@ class HcManager:
             payload = await self._transport(
                 await self._resolve_socket_path(), "terminal.run", params
             )
-        except (SocketRpcError, HcError, ValueError, OSError) as exc:
+        except _SOCKET_FAILURES as exc:
             message = getattr(exc, "message", "")
             taken = isinstance(message, str) and "already named" in message
             if not taken:
@@ -1223,7 +1228,7 @@ class HcManager:
                 timeout=_CALL_TIMEOUT_SECONDS,
                 before_send=before_send,
             )
-        except (SocketRpcError, HcError, ValueError, OSError):
+        except _SOCKET_FAILURES:
             return False
         result = payload.get("result")
         labels = result.get("labels") if isinstance(result, dict) else None
