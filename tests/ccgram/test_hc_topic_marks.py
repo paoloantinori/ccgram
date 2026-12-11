@@ -326,14 +326,3 @@ async def test_hc_endpoint_scope_matches_the_armed_witness(native_factory) -> No
     assert scope is not None
     assert await native.manager.set_topic_mark("t1", True, write_guard=guard)
     assert guard.armed[0].endpoint_scope == scope
-
-
-async def test_hc_mark_write_is_size_guarded(native_factory, monkeypatch) -> None:
-    from ccgram.multiplexer import hc as hc_module
-
-    native = await native_factory()
-    monkeypatch.setattr(hc_module, "_TOPIC_MARK_REQUEST_BYTES", 0)
-    assert not await native.manager.set_topic_mark(
-        "t1", True, write_guard=RecordingTopicMarkGuard()
-    )
-    assert native.writes == []

@@ -34,17 +34,6 @@ _HC_TOPIC_OFF_PREFIX = "off:"
 _HC_TERMINAL_NAME_RE = re.compile(r"[^a-z0-9._-]+")
 HC_TERMINAL_NAME_MAX = 32
 
-# hc accepts 1-32 of ``a-z0-9-_.``, unique among live terminals. An empty
-# string is the deletion form for env overrides (``null`` is invalid_params,
-# probe 2026-12-10), and every identity-var dispatch site tests truthiness,
-# so an empty string reads as absent downstream.
-IDENTITY_SCRUB_ENV: dict[str, str] = {
-    "TMUX_PANE": "",
-    "HERDR_PANE_ID": "",
-    "HERDR_WORKSPACE_ID": "",
-    "AGTERM_SESSION_ID": "",
-}
-
 
 class HcMalformedLabelError(ValueError):
     """A reserved ``ccgram-topic-v1`` label value is not decodable."""

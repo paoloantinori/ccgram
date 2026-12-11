@@ -13,6 +13,7 @@ from ccgram.multiplexer.hc_events import (
     HC_SUBSCRIBED,
     is_hc_subscribed_sentinel,
     open_event_stream,
+    status_from_record,
     translate_event,
 )
 
@@ -117,8 +118,8 @@ async def test_validated_ack_yields_sentinel_then_seq_filtered_events() -> None:
     with _patched_connection(reader, writer):
         stream = open_event_stream("/tmp/hc.sock")
         first = await anext(stream)
+        assert first is HC_SUBSCRIBED
         assert is_hc_subscribed_sentinel(first)
-        assert first["snapshot"]["seq"] == 13
         second = await anext(stream)
         third = await anext(stream)
         await stream.aclose()
@@ -182,6 +183,50 @@ async def test_closing_the_stream_closes_the_writer() -> None:
 def test_sentinel_key_is_distinct_from_herdr() -> None:
     assert "__subscribed__" not in HC_SUBSCRIBED
     assert HC_SUBSCRIBED == {"__hc_subscribed__": True}
+
+
+# ── status_from_record (the single status decode) ──────────────────────
+
+
+class TestStatusFromRecord:
+    def test_verbatim_policy_passes_the_program_word(self) -> None:
+        status = status_from_record({"state": "error"}, word_policy="verbatim")
+        assert status is not None
+        assert status.state == "error"
+        assert status.custom_status == ""
+
+    def test_verbatim_policy_keeps_unknown_words(self) -> None:
+        # The cold path trusts the daemon's vocabulary; only the push path
+        # collapses unknown words so the cache always learns.
+        status = status_from_record({"state": "thinking"}, word_policy="verbatim")
+        assert status is not None
+        assert status.state == "thinking"
+
+    def test_collapse_unknown_policy_folds_unrecognized_words(self) -> None:
+        status = status_from_record(
+            {"state": "thinking"}, word_policy="collapse-unknown"
+        )
+        assert status is not None
+        assert status.state == "unknown"
+
+    def test_blocked_dialog_kind_wins_over_the_message(self) -> None:
+        status = status_from_record(
+            {"state": "blocked", "kind": "auth", "msg": "token?"},
+            word_policy="verbatim",
+        )
+        assert status is not None
+        assert status.custom_status == "auth"
+
+    def test_message_becomes_custom_status_otherwise(self) -> None:
+        status = status_from_record(
+            {"state": "working", "msg": " building "}, word_policy="verbatim"
+        )
+        assert status is not None
+        assert status.custom_status == "building"
+
+    def test_missing_or_non_string_state_is_none(self) -> None:
+        for record in ({}, {"state": ""}, {"state": 7}, {"state": " "}):
+            assert status_from_record(record, word_policy="verbatim") is None
 
 
 # ── translate_event ────────────────────────────────────────────────────

@@ -22,6 +22,7 @@ import pytest
 from ccgram.hc_targets import resolve_socket_path
 from ccgram.multiplexer.hc import HcError, HcManager
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError, request
+from ccgram.topic_mark_types import TopicMarkWriteWitness
 
 pytestmark = [pytest.mark.integration, pytest.mark.hc]
 
@@ -32,7 +33,7 @@ class _Guard:
     """Minimal write guard for the live mark leg."""
 
     def __init__(self) -> None:
-        self.armed: list[object] = []
+        self.armed: list[TopicMarkWriteWitness] = []
         self.terminal_ids: list[str] = []
 
     def arm(self, witness) -> None:

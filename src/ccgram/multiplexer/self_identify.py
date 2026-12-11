@@ -23,6 +23,21 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from .base import BACKEND_IDENTITY_PRECEDENCE
+
+# Secondary identity vars that never dispatch alone: herdr's workspace
+# locator, read by the herdr branch once HERDR_PANE_ID has dispatched.
+_SECONDARY_IDENTITY_VARS = ("HERDR_WORKSPACE_ID",)
+
+# One inventory of every backend identity environment variable: the dispatch
+# vars in precedence order (from the shared table) plus the secondary locator
+# vars. hc derives its creation-scrub table from this inventory, so a foreign
+# identity var can never exist in the resolver and miss the scrub.
+IDENTITY_ENV_VARS: tuple[str, ...] = (
+    *(var for var, _backend in BACKEND_IDENTITY_PRECEDENCE),
+    *_SECONDARY_IDENTITY_VARS,
+)
+
 # tmux_query returns ``(session_window_key, window_id, window_name, pane_tty)``
 # or None on failure — the exact shape of ``hook._resolve_window_id``.
 TmuxQuery = Callable[[str], "tuple[str, str, str, str] | None"]

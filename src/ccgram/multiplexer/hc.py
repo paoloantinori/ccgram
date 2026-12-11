@@ -14,18 +14,18 @@ sync. Remote-machine addresses (``machine/t7``) are listed for completeness
 but never adopted or targeted.
 
 Operations speak the socket directly (there is no CLI-argv vocabulary to
-translate; the injectable seam is the transport itself). Creation scrubs the
-four foreign identity vars because the core re-injects its own environment
-into every terminal it spawns (probe 2026-12-10): an hc daemon started from
-tmux or herdr would otherwise stamp a stale ``TMUX_PANE``/``HERDR_PANE_ID``
-into every child, which the self-identify resolver would misattribute.
+translate; the injectable seam is the transport itself). Creation scrubs
+every foreign identity var from the resolver's inventory because the core
+re-injects its own environment into every terminal it spawns (probe
+2026-12-10): an hc daemon started from tmux or herdr would otherwise stamp
+a stale ``TMUX_PANE``/``HERDR_PANE_ID`` into every child, which the
+self-identify resolver would misattribute.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
 import shutil
 import socket
@@ -47,7 +47,6 @@ from ..hc_targets import (
     HC_NAME_LABEL_KEY,
     HC_PROVIDER_LABEL_KEY,
     HC_TOPIC_LABEL_KEY,
-    IDENTITY_SCRUB_ENV,
     HcMalformedLabelError,
     decode_topic_label,
     derive_topic_owner,
@@ -59,6 +58,7 @@ from ..hc_targets import (
 )
 from ..topic_mark_types import TopicMarkWriteGuard, TopicMarkWriteWitness
 from . import native_process, topic_mark_transport
+from .self_identify import IDENTITY_ENV_VARS
 from .base import (
     AgentStatus,
     CaptureResult,
@@ -74,13 +74,13 @@ from .base import (
 from .hc_events import (
     is_hc_subscribed_sentinel,
     open_event_stream,
+    status_from_record,
     translate_event,
 )
 from .jsonrpc_socket import SocketRpcError, request as rpc_request
 from .topic_mapping import format_agent_topic_prefix
 
 __all__ = [
-    "HC_CORE_GENERATION",
     "HC_SUPPORTED_GENERATIONS",
     "HcError",
     "HcManager",
@@ -132,7 +132,16 @@ _CREATION_POLL_INTERVAL_SECONDS = 0.5
 # approximated through per-character keys and refuses beyond this cap.
 _KEYS_TEXT_MAX = 256
 
-_TOPIC_MARK_REQUEST_BYTES = 1024 * 1024
+# The core re-injects its own environment into every terminal it spawns
+# (probe 2026-12-10), so every foreign identity var from the resolver's
+# inventory is cleared at creation: a daemon started from tmux or herdr
+# otherwise stamps a stale TMUX_PANE/HERDR_PANE_ID into ccgram's children.
+# An empty string is the deletion form for env overrides (``null`` is
+# invalid_params, probe 2026-12-10), and every dispatch site tests
+# truthiness, so "" reads as absent downstream.
+IDENTITY_SCRUB_ENV: dict[str, str] = {
+    var: "" for var in IDENTITY_ENV_VARS if var != "HC_TERMINAL_ID"
+}
 
 # tmux key vocabulary (callers send these with ``literal=False``) to hc's
 # lowercase names. Unmapped tokens pass through; hc refuses unknown names
@@ -171,8 +180,6 @@ _KEY_ALIASES: Mapping[str, str] = {
 _CHAR_KEY_NAMES: Mapping[str, str] = {" ": "space", "\t": "tab"}
 
 _CONTROL_CHORD_LEN = 3
-
-_EVT_BLOCKED_KINDS = frozenset({"permission", "question", "auth"})
 
 
 @dataclass(frozen=True)
@@ -410,6 +417,7 @@ class HcManager:
             else os.environ.get("HC_TERMINAL_ID", "")
         ).casefold()
         self._provider_cache: dict[str, str] = {}
+        self._owner_cache: dict[tuple[str, str], str] = {}
         self._core_identity: str | None = None
 
     # ── transport plumbing (private) ───────────────────────────────────
@@ -458,6 +466,15 @@ class HcManager:
         if self._core_identity is None:
             await self._hello()
         return self._core_identity
+
+    def _derived_owner(self, core: str, address: str) -> str:
+        """Memoized ``derive_topic_owner`` (deterministic per core+address)."""
+        key = (core, address)
+        owner = self._owner_cache.get(key)
+        if owner is None:
+            owner = derive_topic_owner(core, address)
+            self._owner_cache[key] = owner
+        return owner
 
     # ── Multiplexer Protocol surface ───────────────────────────────────
 
@@ -513,12 +530,16 @@ class HcManager:
         return records
 
     def _classify(self, record: _HcTerminalRecord) -> str:
-        """Classify (and cache) the record's foreground provider, '' if none."""
+        """Classify (and cache) the record's foreground provider, '' if none.
+
+        The empty classification is cached too: shells stop being
+        reclassified on every poll second, and a ``foreground`` event evicts
+        the entry when the argv changes.
+        """
         provider = self._provider_cache.get(record.address)
         if provider is None:
             provider = _classify_argv(record.argv)
-            if provider:
-                self._provider_cache[record.address] = provider
+            self._provider_cache[record.address] = provider
         return provider
 
     def _is_eligible(self, record: _HcTerminalRecord, provider: str) -> bool:
@@ -608,7 +629,7 @@ class HcManager:
             else:
                 marked = False
                 owner = (
-                    derive_topic_owner(core, record.address)
+                    self._derived_owner(core, record.address)
                     if core is not None
                     else None
                 )
@@ -776,33 +797,28 @@ class HcManager:
         """The program's own OSC 7501 word, or None to fall back to scraping.
 
         The word passes through verbatim (hc's own vocabulary, ``error``
-        included); the agent name comes from the cached argv classification.
-        A blocked status that names a dialog kind surfaces it as the custom
-        status, else the program's message does.
+        included); the derivation itself is the single status decode in
+        ``hc_events.status_from_record``.
         """
         if not is_hc_terminal_address(window_id):
             return None
         record = await self._get_parsed(window_id)
-        if record is None or record.state != "live":
+        if record is None:
             return None
-        if not record.reported or record.status is None:
+        return self._status_of_record(record)
+
+    def _status_of_record(self, record: _HcTerminalRecord) -> AgentStatus | None:
+        """The record's own OSC 7501 word projected with the classified agent."""
+        if record.state != "live" or not record.reported or record.status is None:
             return None
-        state = record.status.get("state")
-        if not isinstance(state, str) or not state.strip():
+        status = status_from_record(record.status, word_policy="verbatim")
+        if status is None:
             return None
-        kind = record.status.get("kind")
-        msg = record.status.get("msg")
-        custom = ""
-        if (
-            state == "blocked"
-            and isinstance(kind, str)
-            and kind in _EVT_BLOCKED_KINDS
-        ):
-            custom = kind
-        elif isinstance(msg, str) and msg.strip():
-            custom = msg.strip()
-        provider = self._classify(record)
-        return AgentStatus(state=state.strip(), agent=provider, custom_status=custom)
+        return AgentStatus(
+            state=status.state,
+            agent=self._classify(record),
+            custom_status=status.custom_status,
+        )
 
     async def get_pane_title(self, window_id: str) -> str:
         """Return ``ccgram:<provider>`` from the provider label, or ''."""
@@ -1093,11 +1109,12 @@ class HcManager:
         deadline = loop.time() + _CREATION_LIVE_TIMEOUT_SECONDS
         while True:
             result = await self._call("terminal.get", {"terminal": address})
-            state = result.get("state") if result else None
-            if state == "live" and (result or {}).get("reason") != "spawn_pending":
-                return True
-            if state == "finished":
-                return False
+            if result is not None:
+                state = result.get("state")
+                if state == "live" and result.get("reason") != "spawn_pending":
+                    return True
+                if state == "finished":
+                    return False
             if loop.time() >= deadline:
                 return False
             await asyncio.sleep(_CREATION_POLL_INTERVAL_SECONDS)
@@ -1133,11 +1150,11 @@ class HcManager:
         """Stream push events for *window_ids* (see ``Multiplexer.watch_events``).
 
         The sentinel resets the backoff and reprimes every watched terminal's
-        current status once the subscription is live (events arriving during
-        the reprime are buffered by the socket). No herdr-style 5s locator
-        reprime timer: hc addresses never move, and the subscription is
-        address-keyed. The watched set is fixed per call; the consumer
-        restarts this iterator when bindings change.
+        current status once the subscription is live, from one listing
+        (events arriving during the reprime are buffered by the socket). No
+        herdr-style 5s locator reprime timer: hc addresses never move, and
+        the subscription is address-keyed. The watched set is fixed per call;
+        the consumer restarts this iterator when bindings change.
         """
         watched = frozenset(window_ids)
         backoff = _STREAM_BACKOFF_BASE
@@ -1148,14 +1165,8 @@ class HcManager:
                     async for obj in stream:
                         if is_hc_subscribed_sentinel(obj):
                             backoff = _STREAM_BACKOFF_BASE
-                            for window_id in sorted(watched):
-                                status = await self.agent_status(window_id)
-                                if status is not None:
-                                    yield MuxEvent(
-                                        kind="agent_status",
-                                        window_id=window_id,
-                                        status=status,
-                                    )
+                            for event in await self._reprime_statuses(watched):
+                                yield event
                             continue
                         for event in translate_event(obj, watched, self._provider_cache):
                             yield event
@@ -1166,6 +1177,23 @@ class HcManager:
                 logger.debug("hc event stream error: %s", exc)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, _STREAM_BACKOFF_MAX)
+
+    async def _reprime_statuses(self, watched: frozenset[str]) -> list[MuxEvent]:
+        """One listing projecting every watched terminal's current status.
+
+        A failed or unconfirmable listing skips the reprime silently: the
+        backoff path owns retries, and the status cache keeps its last-known
+        words until a fresh listing or push event lands.
+        """
+        records = await self._list_records()
+        if records is None:
+            return []
+        return [
+            MuxEvent(kind="agent_status", window_id=record.address, status=status)
+            for record in records
+            if record.address in watched
+            and (status := self._status_of_record(record)) is not None
+        ]
 
     # ── topic marks ────────────────────────────────────────────────────
 
@@ -1210,23 +1238,25 @@ class HcManager:
         )
 
     async def _mark_snapshot(self) -> list[_HcTopicMark] | None:
-        """Every terminal's owner (labelled or derived); None when unconfirmed."""
+        """Every terminal's owner (labelled or derived); None when unconfirmed.
+
+        Duplicate addresses never reach here: ``_list_records`` already
+        answers None for them.
+        """
         records = await self._list_records()
         if records is None:
             return None
         core = await self._core_identity_or_none()
         marks: list[_HcTopicMark] = []
-        seen_addresses: set[str] = set()
         for record in records:
-            if record.address in seen_addresses:
-                return None
-            seen_addresses.add(record.address)
             try:
                 labelled, marked = decode_topic_label(record.labels)
             except HcMalformedLabelError:
                 return None
             owner = labelled or (
-                derive_topic_owner(core, record.address) if core is not None else None
+                self._derived_owner(core, record.address)
+                if core is not None
+                else None
             )
             if owner is None:
                 return None
@@ -1236,26 +1266,17 @@ class HcManager:
     async def _write_topic_label(
         self, mark: _HcTopicMark, marked: bool, write_guard: TopicMarkWriteGuard
     ) -> bool:
-        """One guarded ``terminal.label`` write with verified readback."""
+        """One guarded ``terminal.label`` write with verified readback.
+
+        The inputs are closed-grammar (address regex, 32-hex owner, bounded
+        label value) and the transport enforces ``MAX_FRAME_BYTES`` at
+        encode, so no size guard runs here.
+        """
         value = encode_topic_label(mark.owner, marked)
         params: Mapping[str, object] = {
             "terminal": mark.address,
             "labels": {HC_TOPIC_LABEL_KEY: value},
         }
-        request = {"id": "0" * 32, "method": "terminal.label", "params": dict(params)}
-        try:
-            size = (
-                len(
-                    json.dumps(
-                        request, ensure_ascii=False, separators=(",", ":")
-                    ).encode("utf-8")
-                )
-                + 1
-            )
-        except (TypeError, ValueError):
-            return False
-        if size > _TOPIC_MARK_REQUEST_BYTES:
-            return False
         witness: TopicMarkWriteWitness | None = None
         try:
             path = await self._resolve_socket_path()

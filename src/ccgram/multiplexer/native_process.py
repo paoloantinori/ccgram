@@ -34,6 +34,32 @@ _NATIVE_VERSIONS = {"agterm": "0.42.3", "hc": "0.1.22", "herdr": "0.9.5", "tmux"
 _NONCE_RE = re.compile(r"[0-9a-f]{32}")
 _DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,19}")
 
+# herdr and hc both attest socket-direct writes (pin_path=None); agterm and
+# tmux pin a CLI socket instead.
+_SOCKET_DIRECT_BACKENDS = frozenset({"herdr", "hc"})
+
+
+def native_version_matches(backend: str, binary: str | Path) -> bool:
+    """Whether *binary* reports the exact reviewed version for *backend*.
+
+    Owns the version flag (tmux answers ``-V``; every other backend
+    ``--version``) and the ``f"{backend} {version}"`` output contract.
+    """
+    option = "-V" if backend == "tmux" else "--version"
+    try:
+        version = subprocess.run(
+            [str(binary), option],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return not version.returncode and version.stdout.strip() == (
+        f"{backend} {_NATIVE_VERSIONS[backend]}"
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class NativeProcessIdentity:
@@ -259,18 +285,7 @@ def _native_binary(backend: str, binary: str) -> Path:
         if not isinstance(name, str) or Path(name).name != name:
             raise ValueError("Invalid native app executable")
         return (executable.parent / name).resolve(strict=True)
-    option = "-V" if backend == "tmux" else "--version"
-    version = subprocess.run(
-        [str(executable), option],
-        capture_output=True,
-        text=True,
-        timeout=3,
-        check=False,
-    )
-    if (
-        version.returncode
-        or version.stdout.strip() != f"{backend} {_NATIVE_VERSIONS[backend]}"
-    ):
+    if not native_version_matches(backend, executable):
         raise ValueError("Unreviewed native executor version")
     return executable
 
@@ -526,9 +541,8 @@ def valid_saved_witness(witness: TopicMarkWriteWitness) -> bool:
         platform not in {"darwin", "linux"}
         or (platform == "linux" and witness.backend == "agterm")
         or witness.backend not in _NATIVE_VERSIONS
-        # herdr and hc both attest socket-direct writes (pin_path=None);
-        # agterm and tmux pin a CLI socket instead.
-        or ((witness.backend in ("herdr", "hc")) != (witness.pin_path is None))
+        or ((witness.backend in _SOCKET_DIRECT_BACKENDS)
+            != (witness.pin_path is None))
         or not _NONCE_RE.fullmatch(witness.dispatch_id)
         or type(witness.native_pid) is not int
         or not 0 < witness.native_pid <= _MAX_PID

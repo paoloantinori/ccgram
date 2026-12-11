@@ -303,6 +303,26 @@ class MultiplexerCapabilities:
     """True when the backend can safely install the shell prompt marker."""
 
 
+# ── Shared identity precedence ─────────────────────────────────────────
+
+
+# Ordered dispatch pairs for backend self-identification: the first present
+# var names the backend. One table shared by registry auto-detection and the
+# hook's ``self_identify`` resolver, so the two can never diverge. hc is
+# first because the hc core re-injects its own daemon environment into every
+# terminal it spawns, so a stale TMUX_PANE/HERDR_PANE_ID rides along and any
+# later position would misattribute the terminal to a pane of the daemon's
+# creator. tmux precedes herdr (a herdr pane inside a tmux pane reports the
+# tmux identity). agterm is last because its var is the least specific
+# evidence: every shell it spawns inherits it, nesting included.
+BACKEND_IDENTITY_PRECEDENCE: tuple[tuple[str, str], ...] = (
+    ("HC_TERMINAL_ID", "hc"),
+    ("TMUX_PANE", "tmux"),
+    ("HERDR_PANE_ID", "herdr"),
+    ("AGTERM_SESSION_ID", "agterm"),
+)
+
+
 # ── Protocol ───────────────────────────────────────────────────────────
 
 

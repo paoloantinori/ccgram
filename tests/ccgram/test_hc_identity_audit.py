@@ -49,6 +49,7 @@ _HERDR_MODULES = {
 
 # Files allowed to carry the literal backend name "hc".
 HC_NAME_SANCTIONED = HC_MODULES | {
+    SRC / "multiplexer" / "base.py",
     SRC / "multiplexer" / "registry.py",
     SRC / "multiplexer" / "self_identify.py",
     SRC / "multiplexer" / "reconciliation.py",
@@ -124,13 +125,25 @@ def test_every_creation_path_scrubs_foreign_identity_vars() -> None:
     )]
     assert '"terminal.run"' in source
     assert "IDENTITY_SCRUB_ENV" in spawn_section
-    targets = (SRC / "hc_targets.py").read_text()
-    assert "TMUX_PANE" in targets and "HERDR_PANE_ID" in targets
+    # The scrub table is DERIVED from the resolver's single identity-var
+    # inventory: every foreign identity var cleared to "", the own one kept.
+    from ccgram.multiplexer.hc import IDENTITY_SCRUB_ENV
+    from ccgram.multiplexer.self_identify import IDENTITY_ENV_VARS
+
+    assert set(IDENTITY_SCRUB_ENV) == set(IDENTITY_ENV_VARS) - {"HC_TERMINAL_ID"}
+    assert all(value == "" for value in IDENTITY_SCRUB_ENV.values())
+    # hc_targets stays pure stdlib: the scrub table no longer lives there.
+    assert "TMUX_PANE" not in (SRC / "hc_targets.py").read_text()
 
 
 def test_resolver_order_comment_names_the_daemon_injection_trap() -> None:
     source = (SRC / "multiplexer" / "self_identify.py").read_text()
     assert "re-injects" in source
     assert "hc is FIRST" in source or "hc is first" in source
+    # The precedence rationale rides the shared table in base.py, and the
+    # registry consumes that table instead of hand-rolling the order.
+    table = (SRC / "multiplexer" / "base.py").read_text()
+    assert "re-injects" in table
+    assert "BACKEND_IDENTITY_PRECEDENCE" in table
     registry = (SRC / "multiplexer" / "registry.py").read_text()
-    assert "HC_TERMINAL_ID" in registry
+    assert "BACKEND_IDENTITY_PRECEDENCE" in registry

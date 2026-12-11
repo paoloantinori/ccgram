@@ -25,6 +25,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncGenerator, Mapping, MutableMapping
+from typing import Literal
 
 import structlog
 
@@ -44,14 +45,12 @@ _EVT_TERMINAL_DIED = frozenset({"finished", "removed", "lost", "restarted"})
 _EVT_BLOCKED_KINDS = frozenset({"permission", "question", "auth"})
 _KNOWN_STATUS_WORDS = frozenset({"idle", "working", "done", "blocked", "error"})
 
+StatusWordPolicy = Literal["verbatim", "collapse-unknown"]
+
 
 def is_hc_subscribed_sentinel(obj: Mapping[str, object]) -> bool:
     """True when *obj* is the post-subscribe sentinel from the opener."""
     return bool(obj.get(_SUBSCRIBED_KEY))
-
-
-def _sentinel(snapshot: Mapping[str, object] | None = None) -> dict:
-    return {**HC_SUBSCRIBED, "snapshot": snapshot or {}}
 
 
 def _seq_of(params: Mapping[str, object]) -> int | None:
@@ -68,13 +67,14 @@ async def open_event_stream(socket_path: str) -> AsyncGenerator[dict, None]:
     The ack must carry a ``result`` with an int ``seq``; anything else never
     establishes a subscription (no sentinel, the caller backs off). Heartbeats
     and non-JSON lines are dropped here. A ``missed`` notification, or a raw
-    re-snapshot line (the CLI wire shape), yields the sentinel again so the
-    caller reprimes against fresh state, and adopts that snapshot's seq as
-    the new floor. Returns on EOF; ``OSError`` and ``ValueError`` (an
-    over-limit line) propagate for the caller's backoff loop. The writer is
-    closed on every exit, cancellation included. The connection shares the
-    request transport's frame budget (``MAX_FRAME_BYTES``) so an oversized
-    re-snapshot line is the backoff path's failure, not an escape.
+    re-snapshot line (the CLI wire shape), yields the sentinel again (the
+    caller reprimes its watched statuses from a fresh listing) and adopts
+    that snapshot's seq as the new floor. Returns on EOF; ``OSError`` and
+    ``ValueError`` (an over-limit line) propagate for the caller's backoff
+    loop. The writer is closed on every exit, cancellation included. The
+    connection shares the request transport's frame budget
+    (``MAX_FRAME_BYTES``) so an oversized re-snapshot line is the backoff
+    path's failure, not an escape.
     """
     reader, writer = await asyncio.open_unix_connection(
         socket_path, limit=MAX_FRAME_BYTES
@@ -91,7 +91,7 @@ async def open_event_stream(socket_path: str) -> AsyncGenerator[dict, None]:
             return
         floor = _seq_of(result)
         assert floor is not None
-        yield _sentinel(result)
+        yield HC_SUBSCRIBED
 
         while True:
             line = await reader.readline()
@@ -105,7 +105,7 @@ async def open_event_stream(socket_path: str) -> AsyncGenerator[dict, None]:
                 snapshot_seq = _seq_of(payload)
                 if snapshot_seq is not None:
                     floor = snapshot_seq
-                yield _sentinel(payload)
+                yield HC_SUBSCRIBED
             elif tag == "event":
                 seq = _seq_of(payload)
                 if seq is not None:
@@ -206,26 +206,43 @@ def translate_event(
 def _status_from_event(data: Mapping[str, object]) -> AgentStatus | None:
     """Build an ``AgentStatus`` from a status event's data record.
 
-    Parses defensively: the event's data carries the 7501 record (``state``,
-    optional ``kind``/``msg``); a bare string is accepted so a shape change
-    degrades to a word passthrough instead of dropping the event.
+    A bare string is accepted so a shape change degrades to a word
+    passthrough instead of dropping the event.
     """
-    record: Mapping[str, object] = data
-    if isinstance(data, str):
-        record = {"state": data}
-    state = record.get("state")
+    record: Mapping[str, object] = (
+        {"state": data} if isinstance(data, str) else data
+    )
+    return status_from_record(record, word_policy="collapse-unknown")
+
+
+def status_from_record(
+    status: Mapping[str, object], *, word_policy: StatusWordPolicy
+) -> AgentStatus | None:
+    """Project one OSC 7501 status record into an ``AgentStatus``.
+
+    The single status decode for both consumers. ``word_policy`` is explicit
+    per path: the cold path (``terminal.get``) passes the program's own word
+    through verbatim, the push path collapses an unrecognized word to
+    ``"unknown"`` so the status cache always learns a fresh state instead of
+    trusting a word no consumer recognizes. Returns None when the record
+    carries no usable state word.
+    """
+    state = status.get("state")
     if not isinstance(state, str) or not state.strip():
         return None
-    raw = state.strip()
-    # The five documented words pass through; anything else becomes "unknown"
-    # so the status cache always learns a fresh state instead of trusting a
-    # word no consumer recognizes.
-    word = raw if raw in _KNOWN_STATUS_WORDS else "unknown"
-    custom = ""
-    kind = record.get("kind")
-    msg = record.get("msg")
+    word = state.strip()
+    if word_policy == "collapse-unknown" and word not in _KNOWN_STATUS_WORDS:
+        word = "unknown"
+    return AgentStatus(
+        state=word,
+        custom_status=_custom_status(word, status.get("kind"), status.get("msg")),
+    )
+
+
+def _custom_status(word: str, kind: object, msg: object) -> str:
+    """A blocked status naming a dialog kind surfaces the kind, else the message."""
     if word == "blocked" and isinstance(kind, str) and kind in _EVT_BLOCKED_KINDS:
-        custom = kind
-    elif isinstance(msg, str) and msg.strip():
-        custom = msg.strip()
-    return AgentStatus(state=word, custom_status=custom)
+        return kind
+    if isinstance(msg, str) and msg.strip():
+        return msg.strip()
+    return ""

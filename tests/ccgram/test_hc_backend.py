@@ -11,7 +11,6 @@ from ccgram.hc_targets import (
     HC_TERMINAL_NAME_MAX,
     HcMalformedLabelError,
     HcUnresolvedSocketError,
-    IDENTITY_SCRUB_ENV,
     decode_topic_label,
     derive_topic_owner,
     encode_topic_label,
@@ -24,6 +23,7 @@ from ccgram.multiplexer.hc import (
     HC_SUPPORTED_GENERATIONS,
     HcError,
     HcManager,
+    IDENTITY_SCRUB_ENV,
 )
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 
@@ -565,6 +565,18 @@ class TestAgentStatus:
         status = await _manager(fake).agent_status("t1")
         assert status is not None
         assert status.state == "error"
+
+    async def test_unknown_word_passes_through_verbatim_on_the_cold_path(
+        self,
+    ) -> None:
+        # Only the push path collapses unknown words; the cold path passes
+        # the program's own vocabulary through untouched.
+        fake = FakeHc().on(
+            "terminal.get", _term("t1", reported=True, status={"state": "thinking"})
+        )
+        status = await _manager(fake).agent_status("t1")
+        assert status is not None
+        assert status.state == "thinking"
 
     async def test_unreported_or_unstated_status_is_none(self) -> None:
         for record in (

@@ -120,21 +120,14 @@ def _check_hc() -> tuple[str, str]:
         return _FAIL, f"hc daemon unreachable: {exc}"
 
     # Lazy: the version pin lives with the native attestation stack.
-    from .multiplexer.native_process import _NATIVE_VERSIONS
+    from .multiplexer.native_process import _NATIVE_VERSIONS, native_version_matches
 
-    try:
-        version = subprocess.run(
-            [hc_path, "--version"], capture_output=True, text=True, timeout=5
-        ).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        version = ""
-    if version != f"{_HC_BACKEND} {_NATIVE_VERSIONS[_HC_BACKEND]}":
+    if not native_version_matches(_HC_BACKEND, hc_path):
         return (
             _WARN,
-            f"hc server reachable ({socket}); hc version "
-            f"{version or 'unknown'} does not match the reviewed pin "
-            f"{_NATIVE_VERSIONS[_HC_BACKEND]}, so native topic-mark writes "
-            "will be refused until ccgram is updated",
+            f"hc server reachable ({socket}); hc version does not match the "
+            f"reviewed pin {_NATIVE_VERSIONS[_HC_BACKEND]}, so native "
+            "topic-mark writes will be refused until ccgram is updated",
         )
     return _PASS, f"hc server reachable ({socket})"
 

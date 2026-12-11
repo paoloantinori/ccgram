@@ -184,14 +184,21 @@ class TestConfigSwitch:
         monkeypatch.setenv("TMUX_PANE", "%0")
         assert Config().multiplexer_name == "hc"
 
-    def test_herdr_wins_over_tmux(self, monkeypatch) -> None:
-        """herdr has higher precedence than tmux when both vars are present."""
+    def test_tmux_wins_over_herdr(self, monkeypatch) -> None:
+        """tmux has higher precedence than herdr when both vars are present.
+
+        Detect iterates the shared BACKEND_IDENTITY_PRECEDENCE table, whose
+        order matches resolve_self_identity exactly (tmux before herdr: a
+        herdr pane nested inside a tmux pane reports the tmux identity). The
+        registry's historical herdr-before-tmux order was the one divergence
+        and is gone.
+        """
         monkeypatch.delenv("CCGRAM_MULTIPLEXER", raising=False)
         monkeypatch.setenv("HERDR_PANE_ID", "w1:p1")
         monkeypatch.setenv("TMUX_PANE", "%0")
         monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
         monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
-        assert Config().multiplexer_name == "herdr"
+        assert Config().multiplexer_name == "tmux"
 
     def test_explicit_auto_value(self, monkeypatch) -> None:
         """CCGRAM_MULTIPLEXER=auto triggers detection (same as unset)."""

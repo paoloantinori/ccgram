@@ -222,6 +222,57 @@ class TestResolveSelfIdentity:
         )
 
 
+class TestDispatchOrderMatchesPrecedenceTable:
+    """The resolver dispatches exactly in BACKEND_IDENTITY_PRECEDENCE order.
+
+    The table in ``multiplexer.base`` is shared with registry auto-detection;
+    these pins keep the resolver's hand-rolled branches from drifting away
+    from it.
+    """
+
+    _VALUES = {
+        "HC_TERMINAL_ID": "t7",
+        "TMUX_PANE": "%1",
+        "HERDR_PANE_ID": "w2:p1",
+        "AGTERM_SESSION_ID": "157B4C8C",
+    }
+
+    def _resolve(self, env: dict) -> "SelfIdentity | None":
+        return resolve_self_identity(
+            env,
+            tmux_query=lambda _pane: ("s:@1", "@1", "win", "/dev/ttys1"),
+            hc_query=lambda _address: ("t7", "agent"),
+            herdr_query=lambda _workspace, _pane: "herdr-session-v1-target",
+            agterm_query=lambda _session: ("agterm-target", ""),
+        )
+
+    def test_each_var_alone_resolves_its_backend(self) -> None:
+        from ccgram.multiplexer.base import BACKEND_IDENTITY_PRECEDENCE
+
+        for env_var, backend in BACKEND_IDENTITY_PRECEDENCE:
+            env = {env_var: self._VALUES[env_var]}
+            if backend == "herdr":
+                env["HERDR_WORKSPACE_ID"] = "w2"
+            ident = self._resolve(env)
+            assert ident is not None and ident.mux == backend, (env_var, backend)
+
+    def test_every_earlier_var_wins_over_every_later_one(self) -> None:
+        from ccgram.multiplexer.base import BACKEND_IDENTITY_PRECEDENCE
+
+        table = BACKEND_IDENTITY_PRECEDENCE
+        for index, (earlier_var, earlier_backend) in enumerate(table):
+            for later_var, later_backend in table[index + 1 :]:
+                env = {
+                    earlier_var: self._VALUES[earlier_var],
+                    later_var: self._VALUES[later_var],
+                }
+                if "herdr" in (earlier_backend, later_backend):
+                    env["HERDR_WORKSPACE_ID"] = "w2"
+                ident = self._resolve(env)
+                assert ident is not None, (earlier_var, later_var)
+                assert ident.mux == earlier_backend, (earlier_var, later_var)
+
+
 class TestResolveHerdrTarget:
     @staticmethod
     def _record(*, workspace_id: str = "w2", pane_id: str = "w2:p1") -> dict:

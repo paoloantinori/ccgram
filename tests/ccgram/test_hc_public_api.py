@@ -179,7 +179,17 @@ async def test_watch_events_end_to_end_and_reconnects(hc_server, monkeypatch) ->
     monkeypatch.setattr(hc_module, "_STREAM_BACKOFF_BASE", 0.01)
     monkeypatch.setattr(hc_module, "_STREAM_BACKOFF_MAX", 0.05)
     script["hello"] = ("result", _hello())
-    script["terminal.get"] = ("result", _term("t1", reported=True, status={"state": "working"}))
+    # The reprime is ONE listing: every watched terminal's current status is
+    # projected from a single terminal.list, not per-window terminal.get.
+    script["terminal.list"] = (
+        "result",
+        {
+            "terminals": [
+                _term("t1", reported=True, status={"state": "working"}),
+                _term("t9", reported=True, status={"state": "idle"}),
+            ]
+        },
+    )
     # Every subscription: ack snapshot, one status event for t1, one for a
     # foreign terminal (filtered client-side), then EOF to force a reconnect.
     script["events.subscribe"] = (
@@ -202,7 +212,8 @@ async def test_watch_events_end_to_end_and_reconnects(hc_server, monkeypatch) ->
         await stream.aclose()
     # First pass: reprime (sentinel) + the t1 status event; EOF then reconnect
     # delivers the same pair again, proving the loop re-subscribed and
-    # reprimeed rather than dying on the dropped connection.
+    # reprimeed rather than dying on the dropped connection. The unwatched
+    # t9 in the listing never surfaces.
     assert events == [
         ("agent_status", "t1", "working"),
         ("agent_status", "t1", "idle"),
