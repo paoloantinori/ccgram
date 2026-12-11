@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from unittest.mock import MagicMock, patch
 
@@ -47,13 +48,19 @@ def _connected(reader: _LineReader, writer: MagicMock):
     return connect
 
 
-def _open_stream(reader: _LineReader, writer: MagicMock):
-    patcher = patch(
+@contextlib.contextmanager
+def _patched_connection(reader: _LineReader, writer: MagicMock):
+    """Scope the connect mock tightly.
+
+    The patch target is the stdlib asyncio module attribute, shared by every
+    later socket test in the session, so a leaked patcher would hand them all
+    this canned reader instead of their own unix sockets.
+    """
+    with patch(
         "ccgram.multiplexer.hc_events.asyncio.open_unix_connection",
         new=_connected(reader, writer),
-    )
-    patcher.start()
-    return open_event_stream("/tmp/hc.sock")
+    ):
+        yield
 
 
 def _ack(seq: int, terminals: list | None = None) -> bytes:
@@ -80,18 +87,20 @@ def _heartbeat(seq: int) -> bytes:
 async def test_rejected_ack_never_yields_a_sentinel() -> None:
     reader = _LineReader(b'{"error":{"message":"no"}}\n')
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    with pytest.raises(StopAsyncIteration):
-        await anext(stream)
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
     writer.close.assert_called_once()
 
 
 async def test_ack_without_seq_never_yields_a_sentinel() -> None:
     reader = _LineReader(b'{"result":{"terminals":[]}}\n')
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    with pytest.raises(StopAsyncIteration):
-        await anext(stream)
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
     writer.close.assert_called_once()
 
 
@@ -105,13 +114,14 @@ async def test_validated_ack_yields_sentinel_then_seq_filtered_events() -> None:
         _event("status", "t1", 15, {"state": "idle"}),
     )
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    first = await anext(stream)
-    assert is_hc_subscribed_sentinel(first)
-    assert first["snapshot"]["seq"] == 13
-    second = await anext(stream)
-    third = await anext(stream)
-    await stream.aclose()
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        first = await anext(stream)
+        assert is_hc_subscribed_sentinel(first)
+        assert first["snapshot"]["seq"] == 13
+        second = await anext(stream)
+        third = await anext(stream)
+        await stream.aclose()
     assert second == {
         "type": "status",
         "terminal": "t1",
@@ -130,12 +140,13 @@ async def test_missed_notification_reprimes_and_raises_the_floor() -> None:
         _event("status", "t1", 21, {"state": "working"}),
     )
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    await anext(stream)
-    resentinel = await anext(stream)
-    assert is_hc_subscribed_sentinel(resentinel)
-    surviving = await anext(stream)
-    await stream.aclose()
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        await anext(stream)
+        resentinel = await anext(stream)
+        assert is_hc_subscribed_sentinel(resentinel)
+        surviving = await anext(stream)
+        await stream.aclose()
     assert surviving["seq"] == 21
 
 
@@ -148,21 +159,23 @@ async def test_raw_snapshot_line_reprimes_mid_stream() -> None:
         _event("status", "t1", 10, {"state": "done"}),
     )
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    await anext(stream)
-    resentinel = await anext(stream)
-    assert is_hc_subscribed_sentinel(resentinel)
-    surviving = await anext(stream)
-    await stream.aclose()
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        await anext(stream)
+        resentinel = await anext(stream)
+        assert is_hc_subscribed_sentinel(resentinel)
+        surviving = await anext(stream)
+        await stream.aclose()
     assert surviving["seq"] == 10
 
 
 async def test_closing_the_stream_closes_the_writer() -> None:
     reader = _LineReader(_ack(1))
     writer = _writer()
-    stream = _open_stream(reader, writer)
-    assert is_hc_subscribed_sentinel(await anext(stream))
-    await stream.aclose()
+    with _patched_connection(reader, writer):
+        stream = open_event_stream("/tmp/hc.sock")
+        assert is_hc_subscribed_sentinel(await anext(stream))
+        await stream.aclose()
     writer.close.assert_called_once()
 
 
