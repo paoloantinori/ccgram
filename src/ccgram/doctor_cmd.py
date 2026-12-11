@@ -98,27 +98,12 @@ def _check_hc() -> tuple[str, str]:
     Drives ``ensure_session`` through the seam so generation handling stays
     in the adapter. The version-pin warning surfaces an hc update as a doctor
     check instead of a silent marker-write refusal (native_process pins the
-    exact reviewed version).
+    exact reviewed version); an unreachable socket still fails first, because
+    a dead daemon matters more than a stale pin.
     """
     hc_path = shutil.which(_HC_BACKEND)
     if not hc_path:
         return _FAIL, "hc not found in PATH"
-    # Lazy: the version pin lives with the native attestation stack.
-    from .multiplexer.native_process import _NATIVE_VERSIONS
-
-    try:
-        version = subprocess.run(
-            [hc_path, "--version"], capture_output=True, text=True, timeout=5
-        ).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        version = ""
-    if version != f"{_HC_BACKEND} {_NATIVE_VERSIONS[_HC_BACKEND]}":
-        return (
-            _WARN,
-            f"hc version {version or 'unknown'} does not match the reviewed pin "
-            f"{_NATIVE_VERSIONS[_HC_BACKEND]}; native topic-mark writes will be "
-            "refused until ccgram is updated",
-        )
     # Lazy: pure helper, the socket-path resolver (no I/O).
     from .hc_targets import resolve_socket_path
     # Lazy: defer the registry import (see _check_multiplexer).
@@ -133,6 +118,24 @@ def _check_hc() -> tuple[str, str]:
         asyncio.run(backend.ensure_session())
     except Exception as exc:  # noqa: BLE001 (surface any backend failure verbatim)
         return _FAIL, f"hc daemon unreachable: {exc}"
+
+    # Lazy: the version pin lives with the native attestation stack.
+    from .multiplexer.native_process import _NATIVE_VERSIONS
+
+    try:
+        version = subprocess.run(
+            [hc_path, "--version"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        version = ""
+    if version != f"{_HC_BACKEND} {_NATIVE_VERSIONS[_HC_BACKEND]}":
+        return (
+            _WARN,
+            f"hc server reachable ({socket}); hc version "
+            f"{version or 'unknown'} does not match the reviewed pin "
+            f"{_NATIVE_VERSIONS[_HC_BACKEND]}, so native topic-mark writes "
+            "will be refused until ccgram is updated",
+        )
     return _PASS, f"hc server reachable ({socket})"
 
 

@@ -463,10 +463,12 @@ class HcManager:
     async def _list_records(self) -> list[_HcTerminalRecord] | None:
         """Parse one ``terminal.list``; None means the listing is unconfirmed.
 
-        An empty list is a valid confirmed listing. Any malformed record makes
-        the whole listing unknown: the terminals that did parse are live and
-        may hold bindings, so answering with the parsed subset would read
-        those bindings as dead (the herdr quarantine discipline).
+        An empty list is a valid confirmed listing. Any malformed record, or
+        one address appearing twice, makes the whole listing unknown: the
+        terminals that did parse are live and may hold bindings, so answering
+        with the parsed subset would read those bindings as dead (the herdr
+        quarantine discipline; addresses are unique per core, so a duplicate
+        is a shape we do not understand).
         """
         result = await self._call("terminal.list", {})
         if result is None:
@@ -476,10 +478,14 @@ class HcManager:
             logger.warning("hc terminal.list returned no terminals list")
             return None
         try:
-            return [_parse_terminal(entry) for entry in terminals]
+            records = [_parse_terminal(entry) for entry in terminals]
         except HcMalformedRecordError:
             logger.warning("hc terminal.list contained a malformed record")
             return None
+        if len({record.address for record in records}) != len(records):
+            logger.warning("hc terminal.list contained a duplicate address")
+            return None
+        return records
 
     def _classify(self, record: _HcTerminalRecord) -> str:
         """Classify (and cache) the record's foreground provider, '' if none."""

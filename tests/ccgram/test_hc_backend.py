@@ -373,6 +373,12 @@ class TestListingProjection:
             # The picker empties instead of raising through it.
             assert await manager.list_windows() == []
 
+    async def test_duplicate_address_keeps_reconciliation_unknown(self) -> None:
+        fake = _listing(_term("t1"), _term("t1"))
+        manager = _manager(fake)
+        assert await manager.list_windows_for_reconciliation() is None
+        assert await manager.list_windows() == []
+
     async def test_transport_failure_keeps_reconciliation_unknown(self) -> None:
         fake = FakeHc().on(
             "terminal.list", SocketRpcError("hc socket transport failed: down")

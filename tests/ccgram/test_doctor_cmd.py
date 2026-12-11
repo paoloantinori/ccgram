@@ -625,8 +625,12 @@ class TestCheckHc:
         assert status == "fail"
         assert "not found" in msg
 
-    def test_version_pin_mismatch_warns(self, monkeypatch) -> None:
+    def test_version_pin_mismatch_warns_with_reachability(self, monkeypatch) -> None:
         monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        monkeypatch.setattr(
+            "ccgram.multiplexer.get_multiplexer", lambda _name: _FakeHerdrBackend()
+        )
 
         class _Version:
             stdout = "hc 0.2.0\n"
@@ -639,6 +643,30 @@ class TestCheckHc:
         assert status == "warn"
         assert "0.1.22" in msg
         assert "topic-mark" in msg
+        # The reachability verdict rides along instead of being hidden.
+        assert "reachable" in msg
+
+    def test_unreachable_socket_fails_even_with_a_version_mismatch(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        boom = RuntimeError("cannot reach the hc daemon")
+        monkeypatch.setattr(
+            "ccgram.multiplexer.get_multiplexer",
+            lambda _name: _FakeHerdrBackend(fail=boom),
+        )
+
+        class _Version:
+            stdout = "hc 0.2.0\n"
+            returncode = 0
+
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.subprocess.run", lambda *_a, **_k: _Version()
+        )
+        status, msg = _check_hc()
+        assert status == "fail"
+        assert "hc daemon" in msg
 
     def _pinned_version(self, monkeypatch) -> None:
         monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
