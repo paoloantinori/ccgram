@@ -51,10 +51,20 @@ def _make_agterm() -> Multiplexer:
     return AgtermManager()
 
 
+def _make_hc() -> Multiplexer:
+    # Lazy: same reason as herdr; keep the hc backend out of the registry's
+    # import-time deps. The constructor only reads the socket path and own
+    # terminal id out of the environment and never connects.
+    from ccgram.multiplexer.hc import HcManager
+
+    return HcManager()
+
+
 _FACTORIES: dict[str, Callable[[], Multiplexer]] = {
     "tmux": _make_tmux,
     "herdr": _make_herdr,
     "agterm": _make_agterm,
+    "hc": _make_hc,
 }
 
 _instances: dict[str, Multiplexer] = {}
@@ -90,8 +100,16 @@ def detect_multiplexer_name(env: dict[str, str]) -> str:
     """Detect the active multiplexer backend from environment variables.
 
     Checks backend-specific env vars in priority order and returns the first
-    match. Precedence: herdr > tmux > agterm. Falls back to ``"tmux"`` when
-    none of the backend-specific vars are set.
+    match. Precedence: hc > herdr > tmux > agterm. Falls back to ``"tmux"``
+    when none of the backend-specific vars are set.
+
+    ``HC_TERMINAL_ID`` is checked first because the hc core re-injects its
+    own daemon environment into every terminal it spawns: an hc daemon
+    started from tmux or herdr stamps a stale ``TMUX_PANE``/``HERDR_PANE_ID``
+    into every hc terminal, and anything but hc-first would misattribute all
+    of them to a pane of the daemon's creator. This mirrors
+    ``self_identify.resolve_self_identity`` (which additionally places tmux
+    ahead of herdr; the herdr/tmux order here is pre-existing and unchanged).
 
     This is intentionally I/O-free: it only inspects the provided mapping,
     never spawns a subprocess or touches a socket.
@@ -99,6 +117,8 @@ def detect_multiplexer_name(env: dict[str, str]) -> str:
     Used by ``config.Config._init_multiplexer`` when
     ``CCGRAM_MULTIPLEXER=auto`` (the default).
     """
+    if env.get("HC_TERMINAL_ID"):
+        return "hc"
     if env.get("HERDR_PANE_ID"):
         return "herdr"
     if env.get("TMUX_PANE"):

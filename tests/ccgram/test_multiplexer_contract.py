@@ -21,7 +21,7 @@ from ccgram.multiplexer import UnknownMultiplexerError, get_multiplexer
 from ccgram.multiplexer.base import Multiplexer, MultiplexerCapabilities
 
 # Every backend the contract should hold for. Unregistered names skip.
-CANDIDATE_BACKENDS = ["tmux", "herdr", "agterm"]
+CANDIDATE_BACKENDS = ["tmux", "herdr", "agterm", "hc"]
 
 # The full method surface every backend must expose (Protocol + transitional).
 CONTRACT_METHODS = (
@@ -164,6 +164,28 @@ def test_herdr_capability_values() -> None:
     assert caps.supports_workspace_selection is True
     assert caps.native_topic_targets is True
     assert caps.supports_shell_prompt_markers is True
+
+
+def test_hc_capability_values() -> None:
+    """hc capability flags are pinned (all thirteen, design D3).
+
+    Resolving the backend touches no socket (the constructor is I/O-free), so
+    this runs in the unit suite without a running hc daemon.
+    """
+    caps = get_multiplexer("hc").capabilities
+    assert caps.name == "hc"
+    assert caps.ids_stable_across_restart is True
+    assert caps.exposes_pane_tty is False
+    assert caps.native_agent_status is True
+    assert caps.read_max_lines is None
+    assert caps.self_identify_env == "HC_TERMINAL_ID"
+    assert caps.supports_event_stream is True
+    assert caps.native_worktrees is False
+    assert caps.supports_display_name_rebind is True
+    assert caps.recovers_stale_ids_by_name is False
+    assert caps.supports_workspace_selection is False
+    assert caps.native_topic_targets is True
+    assert caps.supports_shell_prompt_markers is False
 
 
 # ── window identity matching (WindowRef.matches / window_presence) ─────
@@ -426,3 +448,44 @@ async def test_tmux_does_not_prove_foreign_ids_absent(
 
     assert await window_presence(window_id, backend) is None
     assert await window_snapshot(window_id, backend) == (False, None)
+
+
+class _NeverCallHcTransport:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def __call__(
+        self, _socket_path: str, method: str, _params: object
+    ) -> dict:
+        self.calls += 1
+        raise AssertionError(f"foreign window reached hc transport: {method}")
+
+
+@pytest.mark.parametrize(
+    "window_id",
+    [
+        pytest.param("@42", id="tmux"),
+        pytest.param(_HERDR_WINDOW_ID, id="herdr"),
+        pytest.param(_AGTERM_WINDOW_ID, id="agterm"),
+        pytest.param("machine/t7", id="hc-remote"),
+        pytest.param("hc-terminal-v2-unknown", id="future"),
+    ],
+)
+async def test_hc_does_not_prove_foreign_ids_absent(window_id: str) -> None:
+    """The reconciliation validator registration is what this leg protects.
+
+    Without "hc" in ``_BACKEND_WINDOW_ID_VALIDATORS`` every id reads as
+    unknown-namespace and hc would silently never confirm a death or fire a
+    cleanup; the never-call transport proves no probe ran either.
+    """
+    from ccgram.multiplexer.hc import HcManager
+    from ccgram.multiplexer.reconciliation import window_presence, window_snapshot
+
+    transport = _NeverCallHcTransport()
+    backend = HcManager(
+        socket_path="/tmp/hc.sock", transport=transport, own_terminal_id=""
+    )
+
+    assert await window_presence(window_id, backend) is None
+    assert await window_snapshot(window_id, backend) == (False, None)
+    assert transport.calls == 0

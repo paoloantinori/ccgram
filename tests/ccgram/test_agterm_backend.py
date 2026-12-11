@@ -1621,3 +1621,22 @@ async def test_presence_through_the_module_facade_reaches_the_probe() -> None:
         assert await window_presence(SESSION_B) is True
     finally:
         _reset_multiplexer_for_testing()
+
+
+async def test_rejects_hc_shaped_terminal_addresses() -> None:
+    """hc t-addresses stay unknown through the namespace-aware seam path.
+
+    agterm's own methods take any string and fail at the CLI; the namespace
+    protection lives in reconciliation's per-backend validator, so that is
+    the layer this leg pins (no runner call may happen).
+    """
+    from ccgram.multiplexer.reconciliation import window_presence, window_snapshot
+
+    async def refuse(args: Sequence[str], stdin: str | None = None):
+        raise AssertionError(f"foreign window reached agterm runner: {list(args)}")
+
+    manager = AgtermManager(
+        socket_path="/tmp/agterm.sock", runner=refuse, own_session_id="", workspaces=None
+    )
+    assert await window_presence("t99", manager) is None
+    assert await window_snapshot("t99", manager) == (False, None)

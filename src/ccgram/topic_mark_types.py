@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import PurePosixPath
 from typing import Protocol, Self
 
-_NATIVE_BACKENDS = frozenset({"agterm", "herdr", "tmux"})
+_NATIVE_BACKENDS = frozenset({"agterm", "hc", "herdr", "tmux"})
 _IDENTITY_FIELDS = (
     "dispatch_id",
     "backend",

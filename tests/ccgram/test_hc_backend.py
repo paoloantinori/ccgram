@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from ccgram.hc_targets import (
     HC_TERMINAL_NAME_MAX,
     HcMalformedLabelError,
     HcUnresolvedSocketError,
+    IDENTITY_SCRUB_ENV,
     decode_topic_label,
     derive_topic_owner,
     encode_topic_label,
@@ -16,6 +19,12 @@ from ccgram.hc_targets import (
     resolve_socket_path,
     sanitize_terminal_name,
 )
+from ccgram.multiplexer.hc import (
+    HC_SUPPORTED_GENERATIONS,
+    HcError,
+    HcManager,
+)
+from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 
 
 class TestHcTerminalAddress:
@@ -160,3 +169,629 @@ class TestResolveSocketPath:
     def test_unresolvable_raises(self) -> None:
         with pytest.raises(HcUnresolvedSocketError):
             resolve_socket_path({})
+
+
+# ── manager contract (method-level fake transport) ─────────────────────
+
+_FOREIGN_IDS = (
+    "@42",
+    "herdr-session-v1-" + "a" * 64,
+    "157B4C8C-EFAE-40C2-BA54-9A5D7FD8B5E4",
+    "w2:p1",
+    "machine/t7",
+)
+
+
+class FakeHc:
+    """Canned hc transport: per-method results, verbatim error envelopes."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.results: dict[str, object] = {}
+
+    def on(self, method: str, result: object) -> "FakeHc":
+        self.results[method] = result
+        return self
+
+    async def __call__(self, _path: str, method: str, params: dict) -> dict:
+        self.calls.append((method, dict(params)))
+        if method not in self.results:
+            raise AssertionError(f"unexpected hc method: {method}")
+        result = self.results[method]
+        if isinstance(result, Callable):
+            result = result(dict(params))
+        if isinstance(result, SocketRpcError):
+            raise result
+        return {"id": "0", "result": result}
+
+    def methods(self) -> list[str]:
+        return [method for method, _ in self.calls]
+
+    def params(self, method: str) -> dict:
+        return next(params for name, params in self.calls if name == method)
+
+
+def _manager(fake: FakeHc, **kwargs: object) -> HcManager:
+    options: dict[str, object] = {
+        "socket_path": "/tmp/hc-test.sock",
+        "transport": fake,
+        "own_terminal_id": "",
+        "binary": "forbidden-hc",
+    }
+    options.update(kwargs)
+    return HcManager(**options)
+
+
+def _term(
+    address: str = "t1",
+    *,
+    name: str | None = None,
+    cwd: str = "/repo/project",
+    argv: tuple[str, ...] | None = ("claude",),
+    labels: dict[str, str] | None = None,
+    state: str = "live",
+    reported: bool = False,
+    status: dict | None = None,
+) -> dict:
+    foreground = (
+        {"pid": 123, "name": argv[0], "argv": list(argv), "cwd": cwd}
+        if argv is not None
+        else None
+    )
+    return {
+        "address": address,
+        "name": name,
+        "cwd": cwd,
+        "cols": 200,
+        "rows": 120,
+        "argv": list(argv or ()),
+        "foreground": foreground,
+        "labels": labels or {},
+        "state": state,
+        "reported": reported,
+        "status": status,
+        "reason": None,
+    }
+
+
+def _hello(generation: int = 1) -> dict:
+    return {
+        "core": {"id": "core-1", "name": "bird"},
+        "generation": generation,
+        "version": "0.1.22",
+    }
+
+
+def _listing(*records: dict) -> FakeHc:
+    return FakeHc().on("hello", _hello()).on(
+        "terminal.list", {"terminals": list(records), "hidden_finished": 0}
+    )
+
+
+def test_capabilities_are_pinned() -> None:
+    caps = HcManager().capabilities
+    assert caps.name == "hc"
+    assert caps.ids_stable_across_restart is True
+    assert caps.exposes_pane_tty is False
+    assert caps.native_agent_status is True
+    assert caps.read_max_lines is None
+    assert caps.self_identify_env == "HC_TERMINAL_ID"
+    assert caps.supports_event_stream is True
+    assert caps.native_worktrees is False
+    assert caps.supports_display_name_rebind is True
+    assert caps.recovers_stale_ids_by_name is False
+    assert caps.supports_workspace_selection is False
+    assert caps.native_topic_targets is True
+    assert caps.supports_shell_prompt_markers is False
+
+
+async def test_ensure_session_accepts_supported_generation() -> None:
+    fake = FakeHc().on("hello", _hello())
+    await _manager(fake).ensure_session()
+    assert fake.methods() == ["hello"]
+
+
+async def test_ensure_session_warns_but_continues_outside_generation() -> None:
+    fake = FakeHc().on("hello", _hello(generation=99))
+    await _manager(fake).ensure_session()
+    assert 99 not in HC_SUPPORTED_GENERATIONS
+
+
+async def test_ensure_session_failure_is_actionable() -> None:
+    fake = FakeHc().on("hello", SocketRpcError("hc socket transport failed: nope"))
+    with pytest.raises(HcError, match="CCGRAM_HC_SOCKET"):
+        await _manager(fake).ensure_session()
+
+
+class TestListingProjection:
+    async def test_eligibility_table(self) -> None:
+        remote = _term("t5", argv=("claude",))
+        remote["address"] = "machine/t7"
+        fake = _listing(
+            _term("t1", name="agent", argv=("claude",)),
+            _term("t2", argv=("sh",)),
+            _term("t3", argv=("sh",), labels={"ccgram": "1"}),
+            _term("t4", argv=None),
+            remote,
+            _term("t6", name="_hidden", argv=("claude",)),
+            _term("t7", argv=("claude",)),
+            _term("t8", argv=("vim",)),
+        )
+        manager = _manager(fake, own_terminal_id="t7")
+        windows = await manager.list_windows()
+        assert [window.window_id for window in windows] == ["t1", "t3"]
+        complete = await manager.list_windows_for_reconciliation()
+        assert complete is not None
+        assert [window.window_id for window in complete] == [
+            "t1",
+            "t2",
+            "t3",
+            "t4",
+            "machine/t7",
+            "t6",
+            "t7",
+            "t8",
+        ]
+        by_id = {window.window_id: window for window in complete}
+        assert by_id["machine/t7"].topic_eligible is False
+        assert by_id["t2"].topic_eligible is False
+        # Unmarked healthy terminals expose the derived owner (herdr parity).
+        assert by_id["t1"].topic_marked is False
+        assert by_id["t1"].topic_mark_owner
+        # Each listing is one fresh terminal.list; hello is a one-time fetch
+        # shared by both (the core identity for derived owners).
+        assert fake.methods() == ["terminal.list", "hello", "terminal.list"]
+
+    async def test_display_name_composition(self) -> None:
+        fake = _listing(_term("t1", name="myagent", argv=("claude",)))
+        windows = await _manager(fake).list_windows()
+        assert windows[0].window_name == "Claude ▸ project ▸ myagent"
+        assert windows[0].pane_current_command == "claude"
+        assert windows[0].cwd == "/repo/project"
+
+    async def test_display_name_prefers_the_rename_label(self) -> None:
+        fake = _listing(
+            _term("t1", name="creation-slug", labels={"ccgram-name": "renamed"})
+        )
+        windows = await _manager(fake).list_windows()
+        assert windows[0].window_name == "Claude ▸ project ▸ renamed"
+
+    async def test_empty_listing_is_confirmed(self) -> None:
+        fake = _listing()
+        assert await _manager(fake).list_windows_for_reconciliation() == []
+        assert await _manager(fake).list_windows() == []
+
+    async def test_malformed_record_keeps_reconciliation_unknown(self) -> None:
+        for broken in ({"address": "t1", "state": "weird"}, "not-a-record", None):
+            fake = FakeHc().on("hello", _hello()).on(
+                "terminal.list", {"terminals": [broken]}
+            )
+            manager = _manager(fake)
+            assert await manager.list_windows_for_reconciliation() is None
+            # The picker empties instead of raising through it.
+            assert await manager.list_windows() == []
+
+    async def test_transport_failure_keeps_reconciliation_unknown(self) -> None:
+        fake = FakeHc().on(
+            "terminal.list", SocketRpcError("hc socket transport failed: down")
+        )
+        manager = _manager(fake)
+        assert await manager.list_windows_for_reconciliation() is None
+        assert await manager.list_windows() == []
+
+
+class TestGuardFailClosed:
+    async def test_foreign_ids_never_reach_the_transport(self) -> None:
+        fake = FakeHc()
+        manager = _manager(fake)
+        for foreign in _FOREIGN_IDS:
+            assert await manager.find_window_by_id(foreign) is None
+            assert await manager.send(foreign, "hi") is False
+            assert await manager.capture_pane(foreign) is None
+            assert await manager.capture_scrollback(foreign) is None
+            assert await manager.kill_window(foreign) is False
+            assert await manager.rename_window(foreign, "x") is False
+            assert await manager.foreground(foreign) is None
+            assert await manager.agent_status(foreign) is None
+            assert await manager.pane_dims(foreign) is None
+            assert await manager.get_pane_title(foreign) == ""
+        assert fake.calls == []
+
+
+class TestWindowExists:
+    async def test_live_true_finished_false(self) -> None:
+        fake = FakeHc()
+        fake.on("terminal.get", _term("t1", state="live"))
+        manager = _manager(fake)
+        assert await manager.window_exists("t1") is True
+        fake.on("terminal.get", _term("t1", state="finished"))
+        assert await manager.window_exists("t1") is False
+
+    async def test_not_found_refusal_naming_the_address_is_false(self) -> None:
+        fake = FakeHc().on(
+            "terminal.get", SocketRpcError('no terminal "t1"', -32000)
+        )
+        assert await _manager(fake).window_exists("t1") is False
+
+    async def test_removed_refusal_is_false(self) -> None:
+        fake = FakeHc().on("terminal.get", SocketRpcError("t1 was removed", -32000))
+        assert await _manager(fake).window_exists("t1") is False
+
+    async def test_other_refusals_stay_unknown(self) -> None:
+        fake = FakeHc().on("terminal.get", SocketRpcError("hc socket timed out"))
+        assert await _manager(fake).window_exists("t1") is None
+
+    async def test_foreign_id_is_unknown_without_probing(self) -> None:
+        fake = FakeHc()
+        for foreign in _FOREIGN_IDS:
+            assert await _manager(fake).window_exists(foreign) is None
+        assert fake.calls == []
+
+
+class TestSendMatrix:
+    async def test_literal_submit_forces_always(self) -> None:
+        fake = FakeHc().on("terminal.send", {"turn": 1, "started": None})
+        assert await _manager(fake).send("t1", "hello world") is True
+        assert fake.params("terminal.send") == {
+            "terminal": "t1",
+            "text": "hello world",
+            "force": True,
+        }
+
+    async def test_literal_send_error_fails(self) -> None:
+        fake = FakeHc().on(
+            "terminal.send", SocketRpcError("refuses a blocked program")
+        )
+        assert await _manager(fake).send("t1", "hi") is False
+
+    async def test_enter_false_types_per_character_keys(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", "hi", enter=False) is True
+        assert fake.params("terminal.keys") == {"terminal": "t1", "keys": ["h", "i"]}
+
+    async def test_enter_false_refuses_long_texts(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", "x" * 257, enter=False) is False
+        assert "terminal.keys" not in fake.methods()
+
+    async def test_enter_false_refuses_newlines_and_empty(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", "a\nb", enter=False) is False
+        assert await _manager(fake).send("t1", "", enter=False) is False
+        assert fake.calls == []
+
+    async def test_key_tokens_translate_to_hc_names(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert (
+            await _manager(fake).send(
+                "t1", "C-c BSpace Up Escape S-Tab", literal=False
+            )
+            is True
+        )
+        assert fake.params("terminal.keys") == {
+            "terminal": "t1",
+            "keys": ["ctrl+c", "backspace", "up", "esc", "shift+tab", "enter"],
+        }
+
+    async def test_unmapped_tokens_pass_through(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert (
+            await _manager(fake).send("t1", "f5 a", literal=False, enter=False) is True
+        )
+        assert fake.params("terminal.keys") == {
+            "terminal": "t1",
+            "keys": ["f5", "a"],
+        }
+
+    async def test_enter_appends_the_enter_key(self) -> None:
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert (
+            await _manager(fake).send("t1", "Up", enter=True, literal=False) is True
+        )
+        assert fake.params("terminal.keys") == {"terminal": "t1", "keys": ["up", "enter"]}
+
+    async def test_pane_refusals(self) -> None:
+        fake = FakeHc().on("terminal.send", {"turn": 1})
+        manager = _manager(fake)
+        assert await manager.send_to_pane("t1x", "hi", window_id="t1") is False
+        assert await manager.send_to_pane("t1", "hi", window_id=None) is False
+        assert await manager.send_keys_to_pane("t1x", "hi", window_id="t1") is False
+        assert await manager.capture_pane_by_id("t1x", window_id="t1") is None
+        # pane_id == window_id delegates to the guarded path.
+        assert await manager.send_to_pane("t1", "hi", window_id="t1") is True
+
+
+class TestAgentStatus:
+    async def test_word_passthrough_with_classified_agent(self) -> None:
+        fake = FakeHc().on(
+            "terminal.get", _term("t1", reported=True, status={"state": "working"})
+        )
+        status = await _manager(fake).agent_status("t1")
+        assert status is not None
+        assert status.state == "working"
+        assert status.agent == "claude"
+
+    async def test_error_word_passes_through(self) -> None:
+        fake = FakeHc().on(
+            "terminal.get", _term("t1", reported=True, status={"state": "error"})
+        )
+        status = await _manager(fake).agent_status("t1")
+        assert status is not None
+        assert status.state == "error"
+
+    async def test_unreported_or_unstated_status_is_none(self) -> None:
+        for record in (
+            _term("t1", reported=False, status={"state": "working"}),
+            _term("t1", reported=True, status=None),
+        ):
+            fake = FakeHc().on("terminal.get", record)
+            assert await _manager(fake).agent_status("t1") is None
+
+    async def test_blocked_kind_becomes_custom_status(self) -> None:
+        fake = FakeHc().on(
+            "terminal.get",
+            _term(
+                "t1",
+                reported=True,
+                status={"state": "blocked", "kind": "permission", "msg": "allow?"},
+            ),
+        )
+        status = await _manager(fake).agent_status("t1")
+        assert status is not None
+        assert status.custom_status == "permission"
+
+    async def test_msg_falls_back_into_custom_status(self) -> None:
+        fake = FakeHc().on(
+            "terminal.get",
+            _term("t1", reported=True, status={"state": "working", "msg": "building"}),
+        )
+        status = await _manager(fake).agent_status("t1")
+        assert status is not None
+        assert status.custom_status == "building"
+
+
+class TestReads:
+    async def test_capture_scrollback_reports_truncation_truth(self) -> None:
+        fake = FakeHc().on(
+            "terminal.read", {"text": "line\n", "complete": False, "how": "history"}
+        )
+        result = await _manager(fake).capture_scrollback("t1", lines=5000)
+        assert result is not None
+        assert result.truncated is True
+        assert fake.params("terminal.read") == {"terminal": "t1", "lines": 5000}
+
+    async def test_capture_pane_reads_the_screen_and_strips(self) -> None:
+        fake = FakeHc().on(
+            "terminal.read", {"text": "  screen \n", "complete": True, "how": "screen"}
+        )
+        assert await _manager(fake).capture_pane("t1") == "screen"
+        assert fake.params("terminal.read") == {"terminal": "t1", "lines": 0}
+
+    async def test_capture_failure_is_none(self) -> None:
+        fake = FakeHc().on("terminal.read", SocketRpcError('no terminal "t1"'))
+        assert await _manager(fake).capture_pane("t1") is None
+
+    async def test_foreground_has_no_tty(self) -> None:
+        fake = FakeHc().on("terminal.get", _term("t1", argv=("claude", "-p")))
+        info = await _manager(fake).foreground("t1")
+        assert info is not None
+        assert info.argv == ["claude", "-p"]
+        assert info.pgid == info.pid == 123
+        assert info.tty == ""
+
+    async def test_foreground_none_without_a_program(self) -> None:
+        for record in (_term("t1", argv=None), _term("t1", state="finished")):
+            fake = FakeHc().on("terminal.get", record)
+            assert await _manager(fake).foreground("t1") is None
+
+    async def test_pane_dims(self) -> None:
+        fake = FakeHc().on("terminal.get", _term("t1"))
+        dims = await _manager(fake).pane_dims("t1")
+        assert dims is not None
+        assert (dims.width, dims.height) == (200, 120)
+
+
+class TestLifecycle:
+    async def test_kill_success_and_absence_race(self) -> None:
+        for outcome in (
+            {"address": "t1", "state": "finished"},
+            SocketRpcError('no terminal "t1"'),
+            SocketRpcError("t1 was removed"),
+        ):
+            fake = FakeHc().on("terminal.kill", outcome)
+            assert await _manager(fake).kill_window("t1") is True
+
+    async def test_kill_other_failure_is_false(self) -> None:
+        fake = FakeHc().on("terminal.kill", SocketRpcError("hc socket timed out"))
+        assert await _manager(fake).kill_window("t1") is False
+
+    async def test_rename_writes_the_reserved_label(self) -> None:
+        fake = FakeHc().on("terminal.label", _term("t1"))
+        assert await _manager(fake).rename_window("t1", "My Topic!") is True
+        assert fake.params("terminal.label") == {
+            "terminal": "t1",
+            "labels": {"ccgram-name": "my-topic"},
+        }
+
+    async def test_rename_refuses_unsluggable_names(self) -> None:
+        fake = FakeHc().on("terminal.label", _term("t1"))
+        assert await _manager(fake).rename_window("t1", "---") is False
+        assert fake.calls == []
+
+    async def test_pane_and_workspace_surfaces(self) -> None:
+        manager = _manager(FakeHc())
+        assert await manager.list_panes("t1") == []
+        assert await manager.split_window("t1") is None
+        assert await manager.list_workspaces() == []
+
+    async def test_provider_title_round_trip(self) -> None:
+        fake = FakeHc().on("terminal.label", _term("t1"))
+        await _manager(fake).stamp_pane_title("t1", "claude")
+        assert fake.params("terminal.label") == {
+            "terminal": "t1",
+            "labels": {"ccgram-provider": "claude"},
+        }
+        reader = FakeHc().on(
+            "terminal.get", _term("t1", labels={"ccgram-provider": "claude"})
+        )
+        assert await _manager(reader).get_pane_title("t1") == "ccgram:claude"
+
+    async def test_get_pane_title_without_a_stamped_label(self) -> None:
+        fake = FakeHc().on("terminal.get", _term("t1"))
+        assert await _manager(fake).get_pane_title("t1") == ""
+
+
+class TestCreateTopicTarget:
+    async def test_run_params_scrub_and_labels(self, tmp_path) -> None:
+        fake = FakeHc()
+        fake.on("hello", _hello())
+        fake.on("terminal.run", _term("t9", name="ccg-my-topic"))
+        fake.on("terminal.get", _term("t9", state="live"))
+        target = await _manager(fake).create_topic_target(
+            str(tmp_path),
+            launch_command="claude",
+            workspace_id=None,
+            window_name="My Topic",
+            agent_args="--resume",
+        )
+        assert target.target_id == "t9"
+        assert target.window_id == "t9"
+        assert target.pane_id == ""
+        assert target.label == "ccg-my-topic"
+        params = fake.params("terminal.run")
+        assert params["line"] == "claude --resume"
+        assert params["cwd"] == str(tmp_path)
+        assert params["labels"] == {"ccgram": "1"}
+        assert params["no_notify"] is True
+        assert params["rm"] is True
+        assert params["env"] == IDENTITY_SCRUB_ENV
+
+    async def test_workspace_refusal(self, tmp_path) -> None:
+        fake = FakeHc()
+        with pytest.raises(HcError, match="no workspaces"):
+            await _manager(fake).create_topic_target(
+                str(tmp_path), launch_command="claude", workspace_id="w1"
+            )
+        assert fake.calls == []
+
+    async def test_missing_directory_refusal(self) -> None:
+        fake = FakeHc()
+        with pytest.raises(HcError, match="does not exist"):
+            await _manager(fake).create_topic_target(
+                "/nonexistent-dir-xyz", launch_command="claude", workspace_id=None
+            )
+        assert fake.calls == []
+
+    async def test_liveness_poll_and_rollback_of_exactly_the_created_terminal(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ccgram.multiplexer import hc as hc_module
+
+        monkeypatch.setattr(hc_module, "_CREATION_LIVE_TIMEOUT_SECONDS", 0.0)
+        fake = FakeHc()
+        fake.on("terminal.run", _term("t9"))
+
+        def spawn_pending(_params: dict) -> dict:
+            record = _term("t9", state="live")
+            record["reason"] = "spawn_pending"
+            return record
+
+        fake.on("terminal.get", spawn_pending)
+        with pytest.raises(HcError, match="live"):
+            await _manager(fake).create_topic_target(
+                str(tmp_path), launch_command="claude", workspace_id=None
+            )
+        assert fake.methods() == [
+            "terminal.run",
+            "terminal.get",
+            "terminal.kill",
+            "terminal.rm",
+        ]
+        assert fake.params("terminal.kill") == {"terminal": "t9"}
+        assert fake.params("terminal.rm") == {"terminal": "t9"}
+
+    async def test_name_collision_retries_once_unnamed(self, tmp_path) -> None:
+        fake = FakeHc().on("hello", _hello())
+        attempts: list[dict] = []
+
+        def run(params: dict) -> object:
+            attempts.append(params)
+            if "name" in params:
+                return SocketRpcError(
+                    'a live terminal is already named "ccg-taken"', -32000
+                )
+            return _term("t9")
+
+        fake.on("terminal.run", run)
+        fake.on("terminal.get", _term("t9", state="live"))
+        target = await _manager(fake).create_topic_target(
+            str(tmp_path),
+            launch_command="claude",
+            workspace_id=None,
+            window_name="ccg-taken",
+        )
+        assert len(attempts) == 2
+        assert "name" in attempts[0]
+        assert "name" not in attempts[1]
+        # Display falls back to the address when the name could not be kept.
+        assert target.label == "t9"
+
+    async def test_spawn_failure_does_not_retry_when_the_name_was_not_the_cause(
+        self, tmp_path
+    ) -> None:
+        fake = FakeHc()
+        runs: list[dict] = []
+
+        def run(params: dict) -> object:
+            runs.append(params)
+            return SocketRpcError("cwd does not exist")
+
+        fake.on("terminal.run", run)
+        with pytest.raises(HcError):
+            await _manager(fake).create_topic_target(
+                str(tmp_path),
+                launch_command="claude",
+                workspace_id=None,
+                window_name="ccg-x",
+            )
+        assert len(runs) == 1
+
+    async def test_create_window_wraps_the_tuple(self, tmp_path) -> None:
+        fake = FakeHc()
+        fake.on("hello", _hello())
+        fake.on("terminal.run", _term("t9", name="ccg-agent"))
+        fake.on("terminal.get", _term("t9", state="live"))
+        success, message, name, window_id = await _manager(fake).create_window(
+            str(tmp_path), launch_command="claude"
+        )
+        assert success is True
+        assert window_id == "t9"
+        assert name == "ccg-agent"
+        assert "hc" in message
+
+    async def test_create_window_requires_a_sessionful_agent(self) -> None:
+        success, _message, _name, window_id = await _manager(FakeHc()).create_window(
+            "/tmp", start_agent=False, launch_command=None
+        )
+        assert success is False
+        assert window_id == ""
+
+    async def test_worktrees_are_not_native(self) -> None:
+        assert await _manager(FakeHc()).create_worktree_window(
+            "/repo", "/repo.wt", "ccg/x"
+        ) == (False, "hc has no native worktrees", "", "")
+
+
+class TestFindWindowById:
+    async def test_resolves_through_the_listing(self) -> None:
+        fake = _listing(_term("t1", name="agent"), _term("t2", argv=("sh",)))
+        window = await _manager(fake).find_window_by_id("t1")
+        assert window is not None
+        assert window.window_id == "t1"
+
+    async def test_missing_or_unknown_is_none(self) -> None:
+        fake = _listing(_term("t1"))
+        manager = _manager(fake)
+        assert await manager.find_window_by_id("t2") is None
+        broken = FakeHc().on("terminal.list", SocketRpcError("down"))
+        assert await _manager(broken).find_window_by_id("t1") is None

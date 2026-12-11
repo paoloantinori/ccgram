@@ -2151,3 +2151,14 @@ async def test_an_unrecognised_sessionless_agent_does_not_blank_the_listing() ->
 
     assert windows is not None, "an unaddressable agent is not an unaccountable gap"
     assert [w.window_id for w in windows] == [_target("session-a")]
+
+
+async def test_rejects_hc_shaped_terminal_addresses() -> None:
+    """hc t-addresses are outside herdr's namespace: no action, no dispatch."""
+    fake = FakeHerdr()
+    manager = _manager(fake)
+    assert await manager.find_window_by_id("t99") is None
+    assert await manager.send("t99", "x") is False
+    assert await manager.agent_status("t99") is None
+    assert await manager.kill_window("t99") is False
+    assert fake.calls == []

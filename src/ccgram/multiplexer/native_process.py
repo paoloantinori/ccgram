@@ -30,7 +30,7 @@ _AUDIT_TOKEN_BYTES = 32
 _CDHASH_BYTES = 20
 _LINUX_NAMESPACE_FIELDS = 5
 # These are the versions whose local handler/FD-transfer contracts were reviewed.
-_NATIVE_VERSIONS = {"agterm": "0.42.3", "herdr": "0.9.5", "tmux": "3.8"}
+_NATIVE_VERSIONS = {"agterm": "0.42.3", "hc": "0.1.22", "herdr": "0.9.5", "tmux": "3.8"}
 _NONCE_RE = re.compile(r"[0-9a-f]{32}")
 _DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,19}")
 
@@ -526,7 +526,9 @@ def valid_saved_witness(witness: TopicMarkWriteWitness) -> bool:
         platform not in {"darwin", "linux"}
         or (platform == "linux" and witness.backend == "agterm")
         or witness.backend not in _NATIVE_VERSIONS
-        or ((witness.backend == "herdr") != (witness.pin_path is None))
+        # herdr and hc both attest socket-direct writes (pin_path=None);
+        # agterm and tmux pin a CLI socket instead.
+        or ((witness.backend in ("herdr", "hc")) != (witness.pin_path is None))
         or not _NONCE_RE.fullmatch(witness.dispatch_id)
         or type(witness.native_pid) is not int
         or not 0 < witness.native_pid <= _MAX_PID

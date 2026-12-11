@@ -46,7 +46,7 @@ class _FakeBackend:
 
 
 class TestRegistryResolution:
-    @pytest.mark.parametrize("name", ["tmux", "herdr", "agterm"])
+    @pytest.mark.parametrize("name", ["tmux", "herdr", "agterm", "hc"])
     def test_registered_backend_resolves_to_itself(self, name: str) -> None:
         # Both constructors are I/O-free, so this resolves without a running
         # multiplexer.
@@ -126,6 +126,7 @@ class TestConfigSwitch:
         monkeypatch.delenv("HERDR_PANE_ID", raising=False)
         monkeypatch.delenv("TMUX_PANE", raising=False)
         monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
         assert Config().multiplexer_name == "tmux"
 
     def test_auto_detects_herdr(self, monkeypatch) -> None:
@@ -133,6 +134,7 @@ class TestConfigSwitch:
         monkeypatch.setenv("HERDR_PANE_ID", "w1:p1")
         monkeypatch.delenv("TMUX_PANE", raising=False)
         monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
         assert Config().multiplexer_name == "herdr"
 
     def test_auto_detects_tmux(self, monkeypatch) -> None:
@@ -140,14 +142,47 @@ class TestConfigSwitch:
         monkeypatch.delenv("HERDR_PANE_ID", raising=False)
         monkeypatch.setenv("TMUX_PANE", "%0")
         monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
         assert Config().multiplexer_name == "tmux"
 
     def test_auto_detects_agterm(self, monkeypatch) -> None:
         monkeypatch.delenv("CCGRAM_MULTIPLEXER", raising=False)
         monkeypatch.delenv("HERDR_PANE_ID", raising=False)
         monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
         monkeypatch.setenv("AGTERM_SESSION_ID", "abc-uuid")
         assert Config().multiplexer_name == "agterm"
+
+    def test_auto_detects_hc(self, monkeypatch) -> None:
+        monkeypatch.delenv("CCGRAM_MULTIPLEXER", raising=False)
+        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+        monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        assert Config().multiplexer_name == "hc"
+
+    def test_hc_wins_over_the_daemons_injected_herdr_pane_id(self, monkeypatch) -> None:
+        """The daemon-injection trap, pinned by name.
+
+        The hc core re-injects its own environment into every terminal it
+        spawns, so every hc terminal on a daemon started from herdr carries a
+        stale HERDR_PANE_ID naming a pane of the daemon's creator. hc must
+        win or every hc terminal misdetects as herdr.
+        """
+        monkeypatch.delenv("CCGRAM_MULTIPLEXER", raising=False)
+        monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        monkeypatch.setenv("HERDR_PANE_ID", "w2F:p1")
+        assert Config().multiplexer_name == "hc"
+
+    def test_hc_wins_over_the_daemons_injected_tmux_pane(self, monkeypatch) -> None:
+        monkeypatch.delenv("CCGRAM_MULTIPLEXER", raising=False)
+        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+        monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        monkeypatch.setenv("TMUX_PANE", "%0")
+        assert Config().multiplexer_name == "hc"
 
     def test_herdr_wins_over_tmux(self, monkeypatch) -> None:
         """herdr has higher precedence than tmux when both vars are present."""
@@ -155,6 +190,7 @@ class TestConfigSwitch:
         monkeypatch.setenv("HERDR_PANE_ID", "w1:p1")
         monkeypatch.setenv("TMUX_PANE", "%0")
         monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
         assert Config().multiplexer_name == "herdr"
 
     def test_explicit_auto_value(self, monkeypatch) -> None:

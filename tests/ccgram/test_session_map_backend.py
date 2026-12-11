@@ -45,6 +45,34 @@ def test_prefix_herdr_uses_backend_name(herdr_backend) -> None:
     assert session_map_prefix() == "herdr:"
 
 
+@pytest.fixture
+def hc_backend(monkeypatch):
+    monkeypatch.setattr(config, "multiplexer_name", "hc")
+
+
+def test_prefix_hc_uses_backend_name(hc_backend) -> None:
+    assert session_map_prefix() == "hc:"
+
+
+@pytest.mark.parametrize(
+    ("window_id", "accepted"),
+    [
+        pytest.param("t7", True, id="terminal-address"),
+        pytest.param("t1b", True, id="address-with-suffix"),
+        pytest.param("", False, id="empty"),
+    ],
+)
+def test_is_backend_window_id_hc(hc_backend, window_id, accepted) -> None:
+    assert is_backend_window_id(window_id) is accepted
+
+
+def test_parse_session_map_surfaces_hc_entry(hc_backend) -> None:
+    """Hook-written ``hc:<address>`` keys surface under the hc prefix."""
+    raw = {"hc:t7": _entry("S1")}
+    parsed = parse_session_map(raw, session_map_prefix())
+    assert parsed["t7"]["session_id"] == "S1"
+
+
 _HERDR_TARGET = "herdr-session-v1-" + "a" * 64
 
 
