@@ -742,7 +742,11 @@ class HcManager:
         kind = record.status.get("kind")
         msg = record.status.get("msg")
         custom = ""
-        if state == "blocked" and kind in _EVT_BLOCKED_KINDS:
+        if (
+            state == "blocked"
+            and isinstance(kind, str)
+            and kind in _EVT_BLOCKED_KINDS
+        ):
             custom = kind
         elif isinstance(msg, str) and msg.strip():
             custom = msg.strip()

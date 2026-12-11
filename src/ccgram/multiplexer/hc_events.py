@@ -218,7 +218,7 @@ def _status_from_event(data: Mapping[str, object]) -> AgentStatus | None:
     custom = ""
     kind = record.get("kind")
     msg = record.get("msg")
-    if word == "blocked" and kind in _EVT_BLOCKED_KINDS:
+    if word == "blocked" and isinstance(kind, str) and kind in _EVT_BLOCKED_KINDS:
         custom = kind
     elif isinstance(msg, str) and msg.strip():
         custom = msg.strip()

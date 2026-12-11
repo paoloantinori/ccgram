@@ -119,8 +119,9 @@ def _check_hc() -> tuple[str, str]:
             f"{_NATIVE_VERSIONS[_HC_BACKEND]}; native topic-mark writes will be "
             "refused until ccgram is updated",
         )
-    # Lazy: defer the registry import (see _check_multiplexer).
+    # Lazy: pure helper, the socket-path resolver (no I/O).
     from .hc_targets import resolve_socket_path
+    # Lazy: defer the registry import (see _check_multiplexer).
     from .multiplexer import get_multiplexer
 
     try:

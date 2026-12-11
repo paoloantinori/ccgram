@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import sys
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -38,7 +39,9 @@ class NativeMarkHc:
             socket_path=socket_path, transport=self, binary="/forbidden-hc"
         )
 
-    async def __call__(self, _path: str, method: str, params: dict) -> dict:
+    async def __call__(
+        self, _path: str, method: str, params: Mapping[str, object]
+    ) -> dict:
         if method == "hello":
             return _envelope({"core": {"id": self.core_id}, "generation": 1})
         if method == "terminal.list":
@@ -52,14 +55,18 @@ class NativeMarkHc:
             return self.apply_label(params)
         raise AssertionError(f"unexpected method on the fake transport: {method}")
 
-    def apply_label(self, params: dict) -> dict:
+    def apply_label(self, params: Mapping[str, object]) -> dict:
         """Serve one ``terminal.label`` from the socket server."""
         self.writes.append(dict(params))
-        record = self.terminals.get(params["terminal"])
+        address = params["terminal"]
+        assert isinstance(address, str)
+        record = self.terminals.get(address)
         if record is None:
-            raise SocketRpcError(f'no terminal "{params["terminal"]}"', -32000)
+            raise SocketRpcError(f'no terminal "{address}"', -32000)
+        labels = params["labels"]
+        assert isinstance(labels, dict)
         if not self.ignore_write:
-            record["labels"] = {**record["labels"], **params["labels"]}
+            record["labels"] = {**record["labels"], **labels}
         return _envelope(record)
 
     async def window(self, address: str = "t1"):

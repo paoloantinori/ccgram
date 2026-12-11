@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import cast
 
 import pytest
 
@@ -96,8 +97,9 @@ class TestTopicLabelCodec:
         ],
     )
     def test_malformed_values_raise(self, value: object) -> None:
+        labels = cast(Mapping[str, str], {"ccgram-topic-v1": value})
         with pytest.raises(HcMalformedLabelError):
-            decode_topic_label({"ccgram-topic-v1": value})
+            decode_topic_label(labels)
 
     def test_other_labels_are_ignored(self) -> None:
         assert decode_topic_label({"ccgram-name": "renamed"}) == (None, False)
@@ -193,7 +195,9 @@ class FakeHc:
         self.results[method] = result
         return self
 
-    async def __call__(self, _path: str, method: str, params: dict) -> dict:
+    async def __call__(
+        self, _path: str, method: str, params: Mapping[str, object]
+    ) -> dict:
         self.calls.append((method, dict(params)))
         if method not in self.results:
             raise AssertionError(f"unexpected hc method: {method}")
@@ -211,15 +215,13 @@ class FakeHc:
         return next(params for name, params in self.calls if name == method)
 
 
-def _manager(fake: FakeHc, **kwargs: object) -> HcManager:
-    options: dict[str, object] = {
-        "socket_path": "/tmp/hc-test.sock",
-        "transport": fake,
-        "own_terminal_id": "",
-        "binary": "forbidden-hc",
-    }
-    options.update(kwargs)
-    return HcManager(**options)
+def _manager(fake: FakeHc, *, own_terminal_id: str = "") -> HcManager:
+    return HcManager(
+        socket_path="/tmp/hc-test.sock",
+        transport=fake,
+        own_terminal_id=own_terminal_id,
+        binary="forbidden-hc",
+    )
 
 
 def _term(
