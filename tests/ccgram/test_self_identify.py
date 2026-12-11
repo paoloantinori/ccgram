@@ -76,12 +76,33 @@ class TestResolveSelfIdentity:
             "tmux-query-fail",
         ],
     )
+
     def test_resolution_table(self, env, tmux_result, herdr_query, expected) -> None:
         ident = resolve_self_identity(
             env,
             tmux_query=lambda _pane: tmux_result,
             herdr_query=herdr_query,
         )
+        assert ident == expected
+
+    @pytest.mark.parametrize(
+        ("env", "hc_query", "expected"),
+        [
+            (
+                {"HC_TERMINAL_ID": "t7"},
+                lambda _address: ("t7", "agent"),
+                SelfIdentity("hc", "hc:t7", "t7", "agent"),
+            ),
+            # hc_query not injected: the branch cannot confirm, resolution
+            # continues down the list (nothing else set, so None).
+            ({"HC_TERMINAL_ID": "t7"}, None, None),
+            # a failed probe fails closed: no fallthrough, no identity.
+            ({"HC_TERMINAL_ID": "t7"}, lambda _address: None, None),
+        ],
+        ids=["hc-with-query", "hc-no-query-fallthrough", "hc-query-fail"],
+    )
+    def test_hc_resolution_table(self, env, hc_query, expected) -> None:
+        ident = resolve_self_identity(env, tmux_query=_fail_query, hc_query=hc_query)
         assert ident == expected
 
     def test_herdr_without_workspace_fails_closed(self) -> None:
@@ -138,6 +159,50 @@ class TestResolveSelfIdentity:
             herdr_query=lambda _workspace, _pane: "herdr-session-v1-target",
         )
         assert ident is not None and ident.mux == "herdr"
+
+    def test_hc_beats_the_daemons_injected_herdr_pane_id(self) -> None:
+        # The hc core re-injects its own environment into every terminal it
+        # spawns, so every hc terminal on a herdr-launched daemon carries a
+        # stale HERDR_PANE_ID naming a pane of the daemon's creator. hc must
+        # win or the session_map key would point at that unrelated pane.
+        env = {"HC_TERMINAL_ID": "t7", "HERDR_PANE_ID": "w2F:p1"}
+        ident = resolve_self_identity(
+            env,
+            tmux_query=_fail_query,
+            hc_query=lambda _address: ("t7", "agent"),
+            herdr_query=lambda _workspace, _pane: "herdr-session-v1-target",
+        )
+        assert ident is not None and ident.mux == "hc"
+        assert ident.session_window_key == "hc:t7"
+
+    def test_hc_beats_tmux_pane(self) -> None:
+        # Order pin: hc is checked before tmux for the same daemon-injection
+        # reason (a tmux-launched daemon stamps a stale TMUX_PANE).
+        env = {"HC_TERMINAL_ID": "t7", "TMUX_PANE": "%1"}
+        ident = resolve_self_identity(
+            env,
+            tmux_query=lambda _pane: ("s:@1", "@1", "win", "/dev/ttys1"),
+            hc_query=lambda _address: ("t7", "agent"),
+        )
+        assert ident is not None and ident.mux == "hc"
+
+    def test_tmux_and_hc_without_a_hc_query_falls_through_to_tmux(self) -> None:
+        env = {"HC_TERMINAL_ID": "t7", "TMUX_PANE": "%1"}
+        ident = resolve_self_identity(
+            env, tmux_query=lambda _pane: ("s:@1", "@1", "win", "/dev/ttys1")
+        )
+        assert ident is not None and ident.mux == "tmux"
+
+    def test_failed_hc_probe_inside_agterm_does_not_fall_through(self) -> None:
+        env = {"HC_TERMINAL_ID": "t7", "AGTERM_SESSION_ID": "157B4C8C"}
+        assert (
+            resolve_self_identity(
+                env,
+                tmux_query=_fail_query,
+                hc_query=lambda _address: None,
+            )
+            is None
+        )
 
     def test_failed_herdr_probe_inside_agterm_does_not_fall_through(self) -> None:
         # A herdr pane whose probe fails must skip the session_map write, not
@@ -253,16 +318,6 @@ class TestLocatePrimaryWindowThroughResolver:
 
         assert _locate_primary_window("sid", "Stop", "claude") is None
 
-    def test_no_env_returns_none(self, monkeypatch) -> None:
-        monkeypatch.delenv("TMUX_PANE", raising=False)
-        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
-        # Every shell agterm spawns exports this, so a suite run from inside
-        # agterm would otherwise resolve an identity here.
-        monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
-        from ccgram.hook import _locate_primary_window
-
-        assert _locate_primary_window("sid", "Stop", "claude") is None
-
     def test_agterm_session_resolves_through_the_hook(self, monkeypatch) -> None:
         monkeypatch.delenv("TMUX_PANE", raising=False)
         monkeypatch.delenv("HERDR_PANE_ID", raising=False)
@@ -291,6 +346,42 @@ class TestLocatePrimaryWindowThroughResolver:
             "herdr-session-v1-target",
             "",
         )
+
+    def test_hc_terminal_resolves_through_the_hook(self, monkeypatch) -> None:
+        monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        monkeypatch.setattr(
+            "ccgram.hook._resolve_hc_terminal",
+            lambda address: (address, "agent"),
+        )
+        from ccgram.hook import _locate_primary_window
+
+        assert _locate_primary_window("sid", "Stop", "claude") == (
+            "hc:t7",
+            "t7",
+            "agent",
+        )
+
+    def test_hc_terminal_probe_failure_returns_none(self, monkeypatch) -> None:
+        monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        monkeypatch.setattr("ccgram.hook._resolve_hc_terminal", lambda _address: None)
+        from ccgram.hook import _locate_primary_window
+
+        assert _locate_primary_window("sid", "Stop", "claude") is None
+
+    def test_no_env_returns_none(self, monkeypatch) -> None:
+        monkeypatch.delenv("TMUX_PANE", raising=False)
+        monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+        # Every shell agterm spawns exports this, so a suite run from inside
+        # agterm would otherwise resolve an identity here.
+        monkeypatch.delenv("AGTERM_SESSION_ID", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+        from ccgram.hook import _locate_primary_window
+
+        assert _locate_primary_window("sid", "Stop", "claude") is None
 
     def test_herdr_pane_probe_failure_returns_none(self, monkeypatch) -> None:
         # probe returns None → resolve_self_identity returns None → hook skips write.

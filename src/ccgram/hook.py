@@ -27,14 +27,16 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, TextIO, cast
 
+from ccgram.hc_targets import HcUnresolvedSocketError, is_hc_terminal_address, resolve_socket_path
 from ccgram.hooks.adapters import (
     detect_provider_from_payload,
     get_hook_adapter,
 )
 from ccgram.hooks.model import HookAdapter, NormalizedHookEvent, ProviderName
 from ccgram.multiplexer import get_multiplexer
-from ccgram.multiplexer import herdr_socket
+from ccgram.multiplexer import herdr_socket, jsonrpc_socket
 from ccgram.multiplexer.agterm_panes import hook_pane
+from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 from ccgram.multiplexer.self_identify import resolve_self_identity
 
 logger = structlog.get_logger()
@@ -1638,6 +1640,41 @@ def _provider_from_pane_tty(pane_tty: str) -> ProviderName | None:
     return None
 
 
+_HC_HOOK_TIMEOUT_SECONDS = 5.0
+
+
+def _resolve_hc_terminal(address: str) -> tuple[str, str] | None:
+    """Resolve ``$HC_TERMINAL_ID`` against the live hc core; fail closed.
+
+    One ``terminal.get`` over the daemon socket confirms the firing terminal
+    is live before its address becomes the session-map identity. A down
+    socket, an unresolvable path, or a non-live terminal returns None and the
+    hook skips its write, mirroring the herdr guard.
+    """
+    if not is_hc_terminal_address(address):
+        return None
+    try:
+        socket_path = resolve_socket_path(os.environ)
+    except HcUnresolvedSocketError as exc:
+        logger.warning("hc socket resolution failed for terminal %s: %s", address, exc)
+        return None
+    try:
+        envelope = jsonrpc_socket.request_sync(
+            socket_path,
+            "terminal.get",
+            {"terminal": address},
+            timeout=_HC_HOOK_TIMEOUT_SECONDS,
+        )
+    except (SocketRpcError, OSError, TimeoutError) as exc:
+        logger.warning("hc terminal resolution failed for %s: %s", address, exc)
+        return None
+    result = envelope.get("result")
+    if not isinstance(result, dict) or result.get("state") != "live":
+        return None
+    name = result.get("name")
+    return (address, name if isinstance(name, str) else "")
+
+
 def _agterm_hook_target(
     agterm_session: str, provider_name: str, agent_session_id: str
 ) -> tuple[str, str] | None:
@@ -1696,7 +1733,10 @@ def _locate_primary_window(
     when a nested claude (e.g. claude-mem observer) fired the hook — the
     nested case is logged at info so the rejection is visible to operators.
 
-    Identity resolution is backend-neutral via ``resolve_self_identity``: tmux
+    Identity resolution is backend-neutral via ``resolve_self_identity``: hc
+    terminals confirm liveness through ``_resolve_hc_terminal`` and key as
+    ``hc:<terminal-address>`` (checked first; the hc core re-injects the
+    daemon's stale identity vars into every terminal it spawns), tmux
     panes resolve through ``_resolve_window_id`` (``display-message``), herdr
     panes resolve their exact workspace/pane locator to a session target, so
     the session_map key becomes ``herdr:<opaque-target-id>``, and an agterm
@@ -1706,6 +1746,7 @@ def _locate_primary_window(
     identity = resolve_self_identity(
         os.environ,
         tmux_query=_resolve_window_id,
+        hc_query=_resolve_hc_terminal,
         herdr_query=lambda workspace_id, pane_id: (
             herdr_target_id
             if use_herdr_snapshot
@@ -1724,10 +1765,17 @@ def _locate_primary_window(
             not os.environ.get("TMUX_PANE")
             and not os.environ.get("HERDR_PANE_ID")
             and not os.environ.get("AGTERM_SESSION_ID")
+            and not os.environ.get("HC_TERMINAL_ID")
         ):
             logger.warning(
-                "None of TMUX_PANE, HERDR_PANE_ID or AGTERM_SESSION_ID set, "
-                "cannot determine window"
+                "None of TMUX_PANE, HC_TERMINAL_ID, HERDR_PANE_ID or "
+                "AGTERM_SESSION_ID set, cannot determine window"
+            )
+        elif os.environ.get("HC_TERMINAL_ID"):
+            logger.warning(
+                "HC_TERMINAL_ID=%s set but terminal resolution failed "
+                "(socket down or terminal not live); hook event dropped",
+                os.environ.get("HC_TERMINAL_ID"),
             )
         elif os.environ.get("HERDR_PANE_ID"):
             logger.warning(

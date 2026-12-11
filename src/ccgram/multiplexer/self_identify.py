@@ -6,7 +6,9 @@ needs to answer "which window am I?" from the environment. Each backend exposes
 that differently — tmux via ``$TMUX_PANE`` + ``tmux display-message``, herdr via
 ``$HERDR_PANE_ID``, agterm via ``$AGTERM_SESSION_ID`` — so this module picks the
 backend by which ``self_identify_env`` variable is present (never a ``name ==
-"<backend>"`` conditional) and returns a neutral ``SelfIdentity``.
+"<backend>"`` conditional) and returns a neutral ``SelfIdentity``. The hc
+backend answers through ``$HC_TERMINAL_ID`` plus an injected ``hc_query``
+liveness probe (see ``resolve_self_identity`` for why hc is checked first).
 
 The tmux probe (a ``display-message`` subprocess) is injected as ``tmux_query``
 so this module stays I/O-free and table-testable; the hook supplies its own
@@ -30,16 +32,21 @@ TmuxQuery = Callable[[str], "tuple[str, str, str, str] | None"]
 # closed rather than bind a pane or tab key.
 HerdrQuery = Callable[[str, str], "str | None"]
 
+# hc_query returns ``(window_id, window_name)`` for the firing terminal
+# address, or None when the terminal is not live: fail closed, no
+# location-as-identity.
+HcQuery = Callable[[str], "tuple[str, str] | None"]
+
 
 @dataclass(frozen=True)
 class SelfIdentity:
     """Neutral identity of the window that fired the hook.
 
     ``session_window_key`` is the ``session_map.json`` key (``<session>:<id>``
-    for tmux, ``herdr:<opaque-target-id>`` for herdr, ``agterm:<session-uuid>``
-    for an agterm primary, or ``agterm:<guarded-split-target>`` for its peer).
-    ``pane_tty`` is tmux-only
-    (herdr does not expose a tty).
+    for tmux, ``herdr:<opaque-target-id>`` for herdr, ``hc:<terminal-address>``
+    for hc, ``agterm:<session-uuid>`` for an agterm primary, or
+    ``agterm:<guarded-split-target>`` for its peer). ``pane_tty`` is tmux-only
+    (herdr and hc expose no tty).
     """
 
     mux: str
@@ -49,27 +56,42 @@ class SelfIdentity:
     pane_tty: str = ""
 
 
-def resolve_self_identity(
+def resolve_self_identity(  # noqa: PLR0911 (one early return per backend branch)
     env: Mapping[str, str],
     *,
     tmux_query: TmuxQuery,
+    hc_query: HcQuery | None = None,
     herdr_query: HerdrQuery | None = None,
     agterm_query: Callable[[str], tuple[str, str] | None] | None = None,
 ) -> SelfIdentity | None:
     """Resolve the firing window's identity from ``env``.
 
     Dispatches on which backend's ``self_identify_env`` var is present:
-    ``$TMUX_PANE`` → tmux (via ``tmux_query``), ``$HERDR_PANE_ID`` → herdr.
-    Returns None when none is set or the tmux probe fails (today's
+    ``$HC_TERMINAL_ID`` → hc (via ``hc_query``), ``$TMUX_PANE`` → tmux (via
+    ``tmux_query``), ``$HERDR_PANE_ID`` → herdr, ``$AGTERM_SESSION_ID`` →
+    agterm. Returns None when none is set or the selected probe fails (the
     "cannot determine window" path).
 
-    The order is fixed: tmux, then herdr, then agterm. It is a precedence list,
-    not a rule about which multiplexer is innermost. tmux is first because it
-    is the established path and a herdr pane inside a tmux pane reports the
-    tmux identity. agterm is last because its variable is the least specific
+    The order is a precedence list, and hc is FIRST on first-hand evidence:
+    the hc core re-injects its own daemon environment into every terminal it
+    spawns, so every hc terminal on a daemon launched from tmux or herdr
+    carries the creator-daemon's stale ``TMUX_PANE``/``HERDR_PANE_ID``
+    (observed live: HERDR_PANE_ID=w2F:p1 in terminals created over the socket
+    with no caller env). Anything but hc-first would misattribute every hc
+    terminal to a pane of the daemon's creator. The rare deliberate nesting
+    (a tmux or herdr run inside an hc terminal) resolves to the containing hc
+    terminal: coarse, rare, and honest, because the window IS the hc terminal.
+    tmux precedes herdr (a herdr pane inside a tmux pane reports the tmux
+    identity). agterm is last because its variable is the least specific
     evidence of anything: every shell agterm spawns inherits
     ``AGTERM_SESSION_ID``, including one running a nested tmux or herdr, so
     checking it earlier would claim panes owned by the inner multiplexer.
+
+    For hc: ``hc_query(address)`` must confirm the terminal is live before the
+    identity is trusted. ``hc_query=None`` (not injected) cannot confirm
+    anything, so resolution continues down the list; a probe that answers
+    None fails closed with no fallthrough: the hook skips the session_map
+    write rather than recording a location as identity.
 
     For herdr: ``herdr_query(workspace_id, pane_id)`` resolves the exact live
     locator to a guarded session target, so ``session_window_key`` becomes
@@ -77,6 +99,19 @@ def resolve_self_identity(
     unavailable or the probe has zero or multiple matches; the hook then skips
     the session_map write rather than recording a location as identity.
     """
+    hc_terminal = env.get("HC_TERMINAL_ID", "")
+    if hc_terminal and hc_query is not None:
+        resolved = hc_query(hc_terminal)
+        if resolved is None:
+            return None
+        window_id, name = resolved
+        return SelfIdentity(
+            mux="hc",
+            session_window_key=f"hc:{window_id}",
+            window_id=window_id,
+            window_name=name,
+        )
+
     tmux_pane = env.get("TMUX_PANE", "")
     if tmux_pane:
         resolved = tmux_query(tmux_pane)
