@@ -8,6 +8,7 @@ from ccgram.doctor_cmd import (
     _check_allowed_users,
     _check_config_dir,
     _check_draft_streaming,
+    _check_hc,
     _check_herdr,
     _check_herdr_hook_coexistence,
     _check_hooks,
@@ -615,3 +616,112 @@ def test_pi_diagnostics_reject_non_object_json(tmp_path, monkeypatch, value):
 
     assert status == "fail"
     assert events and not any(events.values())
+
+
+class TestCheckHc:
+    def test_binary_missing(self, monkeypatch) -> None:
+        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: None)
+        status, msg = _check_hc()
+        assert status == "fail"
+        assert "not found" in msg
+
+    def test_version_pin_mismatch_warns(self, monkeypatch) -> None:
+        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+
+        class _Version:
+            stdout = "hc 0.2.0\n"
+            returncode = 0
+
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.subprocess.run", lambda *_a, **_k: _Version()
+        )
+        status, msg = _check_hc()
+        assert status == "warn"
+        assert "0.1.22" in msg
+        assert "topic-mark" in msg
+
+    def _pinned_version(self, monkeypatch) -> None:
+        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc")
+
+        class _Version:
+            stdout = "hc 0.1.22\n"
+            returncode = 0
+
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.subprocess.run", lambda *_a, **_k: _Version()
+        )
+
+    def test_socket_reachable(self, monkeypatch) -> None:
+        self._pinned_version(monkeypatch)
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        monkeypatch.setattr(
+            "ccgram.multiplexer.get_multiplexer", lambda _name: _FakeHerdrBackend()
+        )
+        status, msg = _check_hc()
+        assert status == "pass"
+        assert "reachable" in msg
+        assert "/tmp/hc.sock" in msg
+
+    def test_ensure_session_failure_fails(self, monkeypatch) -> None:
+        self._pinned_version(monkeypatch)
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        boom = RuntimeError("cannot reach the hc daemon")
+        monkeypatch.setattr(
+            "ccgram.multiplexer.get_multiplexer",
+            lambda _name: _FakeHerdrBackend(fail=boom),
+        )
+        status, msg = _check_hc()
+        assert status == "fail"
+        assert "hc daemon" in msg
+
+    def test_unresolvable_socket_fails(self, monkeypatch) -> None:
+        self._pinned_version(monkeypatch)
+        monkeypatch.delenv("CCGRAM_HC_SOCKET", raising=False)
+        monkeypatch.delenv("HC_TERMINAL_SOCKET", raising=False)
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+        status, msg = _check_hc()
+        assert status == "fail"
+        assert "CCGRAM_HC_SOCKET" in msg
+
+
+class TestDoctorMainHcMode:
+    def test_runs_hc_branch_and_skips_tmux_checks(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("CCGRAM_DIR", str(tmp_path))
+        monkeypatch.setenv("CCGRAM_MULTIPLEXER", "hc")
+        monkeypatch.setenv("ALLOWED_USERS", "123")
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fake-token")
+        tmp_path.mkdir(exist_ok=True)
+
+        monkeypatch.setattr("ccgram.doctor_cmd.shutil.which", lambda _cmd: f"/usr/bin/{_cmd}")
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd._check_hc", lambda: ("pass", "hc server reachable")
+        )
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd._check_hooks",
+            lambda _provider="claude": (
+                "pass",
+                "all 5 hook events installed",
+                _all_hooks_status(),
+            ),
+        )
+
+        def _fail_orphans():
+            raise AssertionError("orphan scan must not run on hc (tmux-only)")
+
+        monkeypatch.setattr("ccgram.doctor_cmd._find_orphaned_windows", _fail_orphans)
+
+        def _fail_tmux_session():
+            raise AssertionError("hc must not fall through to tmux session checks")
+
+        monkeypatch.setattr("ccgram.doctor_cmd._check_tmux_session", _fail_tmux_session)
+
+        with pytest.raises(SystemExit) as exc_info:
+            doctor_main()
+
+        assert exc_info.value.code == 0
+        captured = capsys.readouterr()
+        assert "multiplexer backend: hc" in captured.out
+        assert "tmux session" not in captured.out
+        assert "orphaned" not in captured.out

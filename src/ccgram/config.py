@@ -461,10 +461,12 @@ class Config:
         """Select the terminal-multiplexer backend.
 
         ``CCGRAM_MULTIPLEXER`` accepts a concrete backend name (``tmux``,
-        ``herdr``, ``agterm``) or the special value ``auto`` (the default).
-        In auto mode the backend is detected from environment variables:
-        ``HERDR_PANE_ID`` → herdr, ``TMUX_PANE`` → tmux,
-        ``AGTERM_SESSION_ID`` → agterm; falls back to ``tmux`` when none match.
+        ``herdr``, ``agterm``, ``hc``) or the special value ``auto`` (the
+        default). In auto mode the backend is detected from environment
+        variables: ``HC_TERMINAL_ID`` → hc (first: the hc core re-injects its
+        daemon env into every terminal), ``HERDR_PANE_ID`` → herdr,
+        ``TMUX_PANE`` → tmux, ``AGTERM_SESSION_ID`` → agterm; falls back to
+        ``tmux`` when none match.
         """
         raw = os.getenv("CCGRAM_MULTIPLEXER", "auto")
         if raw == "auto":

@@ -42,6 +42,7 @@ _DEFAULT_MULTIPLEXER = "tmux"
 _HERDR_BACKEND = "herdr"
 _TMUX_BACKEND = "tmux"
 _AGTERM_BACKEND = "agterm"
+_HC_BACKEND = "hc"
 
 
 def _active_multiplexer_name() -> str:
@@ -89,6 +90,49 @@ def _check_herdr() -> tuple[str, str]:
         return _FAIL, f"herdr server unreachable: {exc}"
     where = f" ({socket})" if socket else " (default socket)"
     return _PASS, f"herdr server reachable{where}"
+
+
+def _check_hc() -> tuple[str, str]:
+    """Check the hc binary, socket reachability, and the attestation pin.
+
+    Drives ``ensure_session`` through the seam so generation handling stays
+    in the adapter. The version-pin warning surfaces an hc update as a doctor
+    check instead of a silent marker-write refusal (native_process pins the
+    exact reviewed version).
+    """
+    hc_path = shutil.which(_HC_BACKEND)
+    if not hc_path:
+        return _FAIL, "hc not found in PATH"
+    # Lazy: the version pin lives with the native attestation stack.
+    from .multiplexer.native_process import _NATIVE_VERSIONS
+
+    try:
+        version = subprocess.run(
+            [hc_path, "--version"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        version = ""
+    if version != f"{_HC_BACKEND} {_NATIVE_VERSIONS[_HC_BACKEND]}":
+        return (
+            _WARN,
+            f"hc version {version or 'unknown'} does not match the reviewed pin "
+            f"{_NATIVE_VERSIONS[_HC_BACKEND]}; native topic-mark writes will be "
+            "refused until ccgram is updated",
+        )
+    # Lazy: defer the registry import (see _check_multiplexer).
+    from .hc_targets import resolve_socket_path
+    from .multiplexer import get_multiplexer
+
+    try:
+        socket = resolve_socket_path(os.environ)
+    except ValueError:
+        return _FAIL, "cannot resolve the hc socket; set CCGRAM_HC_SOCKET"
+    backend = get_multiplexer(_HC_BACKEND)
+    try:
+        asyncio.run(backend.ensure_session())
+    except Exception as exc:  # noqa: BLE001 (surface any backend failure verbatim)
+        return _FAIL, f"hc daemon unreachable: {exc}"
+    return _PASS, f"hc server reachable ({socket})"
 
 
 def _all_hook_commands(settings: dict) -> list[str]:
@@ -531,6 +575,9 @@ def doctor_main(fix: bool = False) -> None:
         has_failures = has_failures or failed
     elif mux_name == _AGTERM_BACKEND:
         _, _, failed = _run_check(_check_agterm)
+        has_failures = has_failures or failed
+    elif mux_name == _HC_BACKEND:
+        _, _, failed = _run_check(_check_hc)
         has_failures = has_failures or failed
     else:
         _, _, failed = _run_check(_check_tmux)
