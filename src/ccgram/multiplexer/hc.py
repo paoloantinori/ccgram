@@ -137,6 +137,8 @@ _TOPIC_MARK_REQUEST_BYTES = 1024 * 1024
 # tmux key vocabulary (callers send these with ``literal=False``) to hc's
 # lowercase names. Unmapped tokens pass through; hc refuses unknown names
 # loudly, which is the honest failure for a caller sending garbage.
+# ``M-Enter`` (Pi follow-ups) and ``DC`` (the public key-action grammar) are
+# probed refusals as raw spellings and accepted translated (2026-12-11).
 _KEY_ALIASES: Mapping[str, str] = {
     "Enter": "enter",
     "Escape": "esc",
@@ -146,6 +148,7 @@ _KEY_ALIASES: Mapping[str, str] = {
     "BTab": "shift+tab",
     "S-Tab": "shift+tab",
     "S-Enter": "shift+enter",
+    "M-Enter": "alt+enter",
     "Up": "up",
     "Down": "down",
     "Left": "left",
@@ -157,8 +160,15 @@ _KEY_ALIASES: Mapping[str, str] = {
     "PPage": "pageup",
     "NPage": "pagedown",
     "Delete": "delete",
+    "DC": "delete",
     "Insert": "insert",
 }
+
+# The per-character compose path (``enter=False``) bypasses ``_KEY_ALIASES``:
+# the daemon refuses the raw ``" "`` and ``"\t"`` spellings and accepts the
+# names ``space`` and ``tab`` (probed 2026-12-11), so characters translate
+# themselves before reaching ``terminal.keys``.
+_CHAR_KEY_NAMES: Mapping[str, str] = {" ": "space", "\t": "tab"}
 
 _CONTROL_CHORD_LEN = 3
 
@@ -305,17 +315,32 @@ def _classify_argv(argv: tuple[str, ...]) -> str:
     return classify_provider_from_argv(list(argv))
 
 
-def _names_absence(exc: Exception, address: str) -> bool:
+def _error_kind(exc: BaseException) -> str | None:
+    """The remote error's ``data.kind``, when the transport carried one."""
+    data = getattr(exc, "data", None)
+    if isinstance(data, Mapping):
+        kind = data.get("kind")
+        if isinstance(kind, str):
+            return kind
+    return None
+
+
+def _names_absence(exc: BaseException, address: str) -> bool:
     """Whether *exc* is hc's refusal for a terminal already gone.
 
-    Verified shapes: ``no terminal "t4"`` and ``t1g was removed`` (the rm
-    self-removal racing the kill response). Only these turn an error into a
-    confirmed absence; anything else stays unknown.
+    Confirmed signal (probed 2026-12-11): ``data.kind == "not_found"``, which
+    covers both message spellings (``no terminal "t1d"`` for a never-known or
+    fully removed address, ``t2k was removed`` for the rm self-removal racing
+    the kill response). The prose match is a fallback for refusal kinds not
+    yet probed on the wire and requires the address quoted: a bare substring
+    would let ``t2`` match the refusal naming ``t2c``.
     """
+    if _error_kind(exc) == "not_found":
+        return True
     message = getattr(exc, "message", "")
-    if not isinstance(message, str) or address not in message:
-        return False
-    return "no terminal" in message or "was removed" in message
+    return isinstance(message, str) and (
+        f'"{address}"' in message and "no terminal" in message
+    )
 
 
 def _key_names(tokens: Sequence[str]) -> list[str]:
@@ -618,25 +643,40 @@ class HcManager:
             return None
         return next((ref for ref in refs if ref.matches(window_id)), None)
 
+    async def _probe_transport(
+        self, method: str, address: str
+    ) -> tuple[dict | None, bool]:
+        """One raw per-terminal call; ``(payload, confirmed_absent)``.
+
+        The shared refusal block for the two single-terminal probes
+        (``terminal.get`` / ``terminal.kill``): a refusal that confirms the
+        terminal gone (``_names_absence``) reports ``confirmed_absent``, any
+        other failure or refusal leaves the payload None with absence
+        unconfirmed. Each caller keeps its own polarity for both outcomes.
+        """
+        try:
+            payload = await self._transport(
+                await self._resolve_socket_path(), method, {"terminal": address}
+            )
+        except _SOCKET_FAILURES as exc:
+            if _names_absence(exc, address):
+                return None, True
+            logger.debug("hc %s failed", method, address=address, err=str(exc))
+            return None, False
+        return payload, False
+
     async def window_exists(self, window_id: str) -> bool | None:
         """Targeted probe: True live, False gone, None when it cannot say.
 
-        A refusal naming this address (``no terminal "t7"``) is a confirmed
-        absence; a transport failure or any other refusal is never one.
+        A refusal confirming this address (``data.kind == "not_found"``) is a
+        confirmed absence; a transport failure or any other refusal is never
+        one.
         """
         if not is_hc_terminal_address(window_id):
             return None
-        try:
-            payload = await self._transport(
-                await self._resolve_socket_path(),
-                "terminal.get",
-                {"terminal": window_id},
-            )
-        except _SOCKET_FAILURES as exc:
-            if _names_absence(exc, window_id):
-                return False
-            logger.debug("hc existence probe failed", window_id=window_id, err=str(exc))
-            return None
+        payload, absent = await self._probe_transport("terminal.get", window_id)
+        if payload is None:
+            return False if absent else None
         result = payload.get("result")
         if not isinstance(result, dict):
             return None
@@ -825,7 +865,9 @@ class HcManager:
             # hc has no paste-without-submit primitive; keys approximate the
             # compose path and refuse honestly beyond the cap or on newlines.
             return False
-        return await self._press_keys(window_id, list(text))
+        return await self._press_keys(
+            window_id, [_CHAR_KEY_NAMES.get(ch, ch) for ch in text]
+        )
 
     async def _press_keys(self, window_id: str, keys: Sequence[str]) -> bool:
         result = await self._call(
@@ -878,26 +920,19 @@ class HcManager:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     async def kill_window(self, window_id: str) -> bool:
-        """Kill the terminal; a refusal naming it counts as success.
+        """Kill the terminal; a refusal confirming it gone counts as success.
 
         ccgram-created terminals carry ``rm: true`` and self-remove on exit,
-        which races the kill response into a ``t1g was removed`` refusal. The
-        goal state (the terminal is gone) is reached either way, so that
-        refusal is a success, not a failure.
+        which races the kill response into a ``not_found`` refusal (probed:
+        ``t2k was removed`` with ``data.kind == "not_found"``). The goal state
+        (the terminal is gone) is reached either way, so that refusal is a
+        success, not a failure.
         """
         if not is_hc_terminal_address(window_id):
             return False
-        try:
-            payload = await self._transport(
-                await self._resolve_socket_path(),
-                "terminal.kill",
-                {"terminal": window_id},
-            )
-        except _SOCKET_FAILURES as exc:
-            if _names_absence(exc, window_id):
-                return True
-            logger.debug("hc kill failed", window_id=window_id, err=str(exc))
-            return False
+        payload, absent = await self._probe_transport("terminal.kill", window_id)
+        if payload is None:
+            return absent
         return isinstance(payload.get("result"), dict)
 
     async def rename_window(self, window_id: str, new_name: str) -> bool:
@@ -1035,14 +1070,18 @@ class HcManager:
     async def _try_run(
         self, params: Mapping[str, object]
     ) -> tuple[dict | None, bool]:
-        """One ``terminal.run``; (result, whether the failure was a taken name)."""
+        """One ``terminal.run``; (result, whether the failure was a taken name).
+
+        Confirmed signal (probed 2026-12-11): ``data.kind == "name_taken"``
+        with message ``a live terminal is already named "x"``; the prose match
+        is a fallback for refusal kinds not yet probed on the wire.
+        """
         try:
             payload = await self._transport(
                 await self._resolve_socket_path(), "terminal.run", params
             )
         except _SOCKET_FAILURES as exc:
-            message = getattr(exc, "message", "")
-            taken = isinstance(message, str) and "already named" in message
+            taken = _error_kind(exc) == "name_taken" or "already named" in str(exc)
             if not taken:
                 logger.debug("hc terminal.run failed", err=str(exc))
             return None, taken
@@ -1120,7 +1159,10 @@ class HcManager:
                             continue
                         for event in translate_event(obj, watched, self._provider_cache):
                             yield event
-            except (OSError, SocketRpcError, HcError) as exc:
+            except (OSError, SocketRpcError, HcError, ValueError) as exc:
+                # ValueError mirrors _SOCKET_FAILURES: an unresolvable socket
+                # path (HcUnresolvedSocketError) and an over-limit stream line
+                # both land here so the backoff path owns the retry.
                 logger.debug("hc event stream error: %s", exc)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, _STREAM_BACKOFF_MAX)

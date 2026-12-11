@@ -248,6 +248,51 @@ async def test_event_stream_ack_snapshot_heartbeat_and_seq_progression(
             await writer.wait_closed()
 
 
+async def test_error_kinds_not_found_and_name_taken_on_the_wire(
+    hc: HcManager, probe_terminal
+) -> None:
+    """The daemon's structured refusal kinds, pinned on live wire bytes.
+
+    ``SocketRpcError.data`` carries the error envelope's ``data`` verbatim:
+    absence answers ``kind: "not_found"`` (both the never-known and the
+    rm-race spellings) and a duplicate creation name answers ``kind:
+    "name_taken"`` (probed 2026-12-11).
+    """
+    address = await probe_terminal("sleep 30", rm=False)
+    await hc.kill_window(address)
+    await request(socket_path(hc), "terminal.rm", {"terminal": address}, timeout=10.0)
+    with pytest.raises(SocketRpcError) as excinfo:
+        await request(
+            socket_path(hc), "terminal.get", {"terminal": address}, timeout=10.0
+        )
+    assert isinstance(excinfo.value.data, dict)
+    assert excinfo.value.data.get("kind") == "not_found"
+
+    name = f"{_PROBE_PREFIX}-taken-{os.getpid()}"
+    await probe_terminal("sleep 30", name=name)
+    with pytest.raises(SocketRpcError) as excinfo:
+        await request(
+            socket_path(hc),
+            "terminal.run",
+            {
+                "line": "sleep 5",
+                "cwd": "/tmp",
+                "name": name,
+                "no_notify": True,
+                "rm": True,
+                "env": {
+                    "TMUX_PANE": "",
+                    "HERDR_PANE_ID": "",
+                    "HERDR_WORKSPACE_ID": "",
+                    "AGTERM_SESSION_ID": "",
+                },
+            },
+            timeout=10.0,
+        )
+    assert isinstance(excinfo.value.data, dict)
+    assert excinfo.value.data.get("kind") == "name_taken"
+
+
 async def test_window_exists_against_a_finished_then_removed_terminal(
     hc: HcManager, probe_terminal
 ) -> None:

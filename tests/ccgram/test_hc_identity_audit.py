@@ -55,6 +55,7 @@ HC_NAME_SANCTIONED = HC_MODULES | {
     SRC / "hook.py",
     SRC / "doctor_cmd.py",
     SRC / "config.py",
+    SRC / "session_lifecycle.py",
     SRC / "topic_mark_types.py",
     SRC / "multiplexer" / "native_process.py",
 }

@@ -29,6 +29,7 @@ from collections.abc import AsyncGenerator, Mapping, MutableMapping
 import structlog
 
 from .base import AgentStatus, MuxEvent
+from .jsonrpc_socket import MAX_FRAME_BYTES
 
 logger = structlog.get_logger()
 
@@ -69,10 +70,15 @@ async def open_event_stream(socket_path: str) -> AsyncGenerator[dict, None]:
     and non-JSON lines are dropped here. A ``missed`` notification, or a raw
     re-snapshot line (the CLI wire shape), yields the sentinel again so the
     caller reprimes against fresh state, and adopts that snapshot's seq as
-    the new floor. Returns on EOF; ``OSError`` propagates for the caller's
-    backoff loop. The writer is closed on every exit, cancellation included.
+    the new floor. Returns on EOF; ``OSError`` and ``ValueError`` (an
+    over-limit line) propagate for the caller's backoff loop. The writer is
+    closed on every exit, cancellation included. The connection shares the
+    request transport's frame budget (``MAX_FRAME_BYTES``) so an oversized
+    re-snapshot line is the backoff path's failure, not an escape.
     """
-    reader, writer = await asyncio.open_unix_connection(socket_path)
+    reader, writer = await asyncio.open_unix_connection(
+        socket_path, limit=MAX_FRAME_BYTES
+    )
     try:
         request = json.dumps(
             {"id": "ccgram-hc-events", "method": "events.subscribe", "params": {}}

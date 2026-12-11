@@ -415,15 +415,35 @@ class TestWindowExists:
         fake.on("terminal.get", _term("t1", state="finished"))
         assert await manager.window_exists("t1") is False
 
-    async def test_not_found_refusal_naming_the_address_is_false(self) -> None:
+    async def test_not_found_kind_is_confirmed_absence(self) -> None:
+        # Probed wire shape: data.kind "not_found" with the hint alongside.
         fake = FakeHc().on(
-            "terminal.get", SocketRpcError('no terminal "t1"', -32000)
+            "terminal.get",
+            SocketRpcError(
+                'no terminal "t1"',
+                -32000,
+                {"kind": "not_found", "hint": "see `hc ls --all`"},
+            ),
         )
         assert await _manager(fake).window_exists("t1") is False
 
-    async def test_removed_refusal_is_false(self) -> None:
-        fake = FakeHc().on("terminal.get", SocketRpcError("t1 was removed", -32000))
+    async def test_removed_race_kind_is_confirmed_absence(self) -> None:
+        # The rm self-removal racing the kill: unquoted message, same kind.
+        fake = FakeHc().on(
+            "terminal.get",
+            SocketRpcError("t1 was removed", -32000, {"kind": "not_found"}),
+        )
         assert await _manager(fake).window_exists("t1") is False
+
+    async def test_prose_fallback_needs_the_quoted_address(self) -> None:
+        # No data payload (a kind not carried on the wire): the quoted-address
+        # prose match still confirms; an unquoted or foreign address never does.
+        quoted = FakeHc().on("terminal.get", SocketRpcError('no terminal "t1"'))
+        assert await _manager(quoted).window_exists("t1") is False
+        unquoted = FakeHc().on("terminal.get", SocketRpcError("t1 was removed"))
+        assert await _manager(unquoted).window_exists("t1") is None
+        prefix = FakeHc().on("terminal.get", SocketRpcError('no terminal "t12"'))
+        assert await _manager(prefix).window_exists("t1") is None
 
     async def test_other_refusals_stay_unknown(self) -> None:
         fake = FakeHc().on("terminal.get", SocketRpcError("hc socket timed out"))
@@ -457,6 +477,16 @@ class TestSendMatrix:
         assert await _manager(fake).send("t1", "hi", enter=False) is True
         assert fake.params("terminal.keys") == {"terminal": "t1", "keys": ["h", "i"]}
 
+    async def test_enter_false_maps_space_and_tab_to_key_names(self) -> None:
+        # The daemon refuses the raw " " and "\t" spellings; the compose path
+        # must send the names (probed 2026-12-11).
+        fake = FakeHc().on("terminal.keys", {"turn": 0})
+        assert await _manager(fake).send("t1", "a b\tc", enter=False) is True
+        assert fake.params("terminal.keys") == {
+            "terminal": "t1",
+            "keys": ["a", "space", "b", "tab", "c"],
+        }
+
     async def test_enter_false_refuses_long_texts(self) -> None:
         fake = FakeHc().on("terminal.keys", {"turn": 0})
         assert await _manager(fake).send("t1", "x" * 257, enter=False) is False
@@ -472,13 +502,22 @@ class TestSendMatrix:
         fake = FakeHc().on("terminal.keys", {"turn": 0})
         assert (
             await _manager(fake).send(
-                "t1", "C-c BSpace Up Escape S-Tab", literal=False
+                "t1", "C-c BSpace Up Escape S-Tab M-Enter DC", literal=False
             )
             is True
         )
         assert fake.params("terminal.keys") == {
             "terminal": "t1",
-            "keys": ["ctrl+c", "backspace", "up", "esc", "shift+tab", "enter"],
+            "keys": [
+                "ctrl+c",
+                "backspace",
+                "up",
+                "esc",
+                "shift+tab",
+                "alt+enter",
+                "delete",
+                "enter",
+            ],
         }
 
     async def test_unmapped_tokens_pass_through(self) -> None:
@@ -601,10 +640,11 @@ class TestReads:
 
 class TestLifecycle:
     async def test_kill_success_and_absence_race(self) -> None:
+        not_found = {"kind": "not_found", "hint": "see `hc ls --all`"}
         for outcome in (
             {"address": "t1", "state": "finished"},
-            SocketRpcError('no terminal "t1"'),
-            SocketRpcError("t1 was removed"),
+            SocketRpcError('no terminal "t1"', -32000, not_found),
+            SocketRpcError("t1 was removed", -32000, not_found),
         ):
             fake = FakeHc().on("terminal.kill", outcome)
             assert await _manager(fake).kill_window("t1") is True
@@ -726,7 +766,9 @@ class TestCreateTopicTarget:
             attempts.append(params)
             if "name" in params:
                 return SocketRpcError(
-                    'a live terminal is already named "ccg-taken"', -32000
+                    'a live terminal is already named "ccg-taken"',
+                    -32000,
+                    {"kind": "name_taken", "hint": "pick another name"},
                 )
             return _term("t9")
 
@@ -742,6 +784,32 @@ class TestCreateTopicTarget:
         assert "name" in attempts[0]
         assert "name" not in attempts[1]
         # Display falls back to the address when the name could not be kept.
+        assert target.label == "t9"
+
+    async def test_name_collision_prose_fallback_still_retries_unnamed(
+        self, tmp_path
+    ) -> None:
+        # A refusal with no data payload (a kind not carried on the wire).
+        fake = FakeHc()
+        attempts: list[dict] = []
+
+        def run(params: dict) -> object:
+            attempts.append(params)
+            if "name" in params:
+                return SocketRpcError(
+                    'a live terminal is already named "ccg-taken"', -32000
+                )
+            return _term("t9")
+
+        fake.on("terminal.run", run)
+        fake.on("terminal.get", _term("t9", state="live"))
+        target = await _manager(fake).create_topic_target(
+            str(tmp_path),
+            launch_command="claude",
+            workspace_id=None,
+            window_name="ccg-taken",
+        )
+        assert len(attempts) == 2
         assert target.label == "t9"
 
     async def test_spawn_failure_does_not_retry_when_the_name_was_not_the_cause(

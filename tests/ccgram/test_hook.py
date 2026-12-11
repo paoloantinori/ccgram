@@ -1495,6 +1495,45 @@ class TestHerdrForensicsLog:
         _append_herdr_forensics("herdr:x", "sid")  # must not raise
 
 
+class TestProviderFallbackInsideHc:
+    def test_stale_tmux_pane_is_never_probed_inside_an_hc_terminal(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """The provider-fallback resolution skips pane lookup under hc.
+
+        The hc core re-injects its creator's stale ``TMUX_PANE`` into every
+        terminal; this fallback path has no hc probe, so resolving through
+        tmux would classify the daemon creator's unrelated pane. Inside an hc
+        terminal the fallback must not run at all.
+        """
+        monkeypatch.setenv("CCGRAM_DIR", str(tmp_path))
+        monkeypatch.setenv("HC_TERMINAL_ID", "t7")
+        monkeypatch.setenv("TMUX_PANE", "%0")
+        monkeypatch.setattr("ccgram.hook._resolve_hc_terminal", lambda _address: None)
+
+        def forbidden(_pane: str):
+            raise AssertionError("pane fallback probed inside an hc terminal")
+
+        monkeypatch.setattr("ccgram.hook._resolve_window_id", forbidden)
+        monkeypatch.setattr(sys, "argv", ["ccgram", "hook"])
+        monkeypatch.setattr(
+            sys,
+            "stdin",
+            io.StringIO(
+                json.dumps(
+                    {
+                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                        "cwd": "/tmp",
+                        "hook_event_name": "Stop",
+                        "stop_reason": "end_turn",
+                    }
+                )
+            ),
+        )
+        hook_main()
+        assert not (tmp_path / "session_map.json").exists()
+
+
 class TestProviderFromPaneTty:
     @pytest.mark.parametrize(
         ("foreground_command", "provider"),

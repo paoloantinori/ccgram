@@ -1665,7 +1665,9 @@ def _resolve_hc_terminal(address: str) -> tuple[str, str] | None:
             {"terminal": address},
             timeout=_HC_HOOK_TIMEOUT_SECONDS,
         )
-    except (SocketRpcError, OSError, TimeoutError) as exc:
+    except SocketRpcError as exc:
+        # request_sync wraps every transport failure (timeout, OS error) into
+        # SocketRpcError, so no raw OSError/TimeoutError escapes it.
         logger.warning("hc terminal resolution failed for %s: %s", address, exc)
         return None
     result = envelope.get("result")
@@ -2031,7 +2033,11 @@ def _process_hook_stdin(
     ):
         # The hook-runner sets PI_HOOK_TIMEOUT_SEC, not the bash-only PI_CODING_AGENT.
         detected_provider = "pi"
-    if detected_provider is None:
+    if detected_provider is None and not os.environ.get("HC_TERMINAL_ID"):
+        # Inside an hc terminal the core re-injects its creator's stale
+        # TMUX_PANE, which would resolve to the daemon creator's unrelated
+        # pane. This fallback path has no hc probe, so nothing could confirm
+        # the hc identity: skip the pane fallback and keep the default.
         identity = resolve_self_identity(os.environ, tmux_query=_resolve_window_id)
         if identity:
             detected_provider = _provider_from_pane_tty(identity.pane_tty)

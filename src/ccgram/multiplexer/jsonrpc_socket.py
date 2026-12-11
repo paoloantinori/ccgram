@@ -23,12 +23,23 @@ _CLOSE_TIMEOUT_SECONDS = 0.5
 
 
 class SocketRpcError(RuntimeError):
-    """A socket request failed or returned an invalid response."""
+    """A socket request failed or returned an invalid response.
 
-    def __init__(self, message: str, code: object | None = None) -> None:
+    For a remote JSON-RPC error, ``data`` carries the error envelope's
+    ``data`` value verbatim (a structured kind dict when the daemon sends
+    one) so callers can discriminate by kind instead of message prose.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        code: object | None = None,
+        data: object | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
+        self.data = data
 
 
 def request_sync(
@@ -226,4 +237,4 @@ def _raise_remote_error(error: object) -> None:
         raise SocketRpcError(
             "herdr socket response error is missing a string message"
         )
-    raise SocketRpcError(message, error.get("code"))
+    raise SocketRpcError(message, error.get("code"), error.get("data"))
