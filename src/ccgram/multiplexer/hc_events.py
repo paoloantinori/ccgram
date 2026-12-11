@@ -174,22 +174,32 @@ def _classify_line(obj: Mapping[str, object]) -> tuple[str, Mapping[str, object]
 def translate_event(
     params: Mapping[str, object],
     watched: frozenset[str],
-    provider_cache: MutableMapping[str, str],
+    provider_cache: MutableMapping[tuple[str, tuple[str, ...]], str],
 ) -> tuple[MuxEvent, ...]:
     """Map one ``event`` params dict to neutral events for watched addresses.
 
     ``status`` passes the program's own word through verbatim (the five
     documented words stay raw; an unknown word becomes ``"unknown"`` so the
     status cache always learns); the four death kinds map to ``window_died``;
-    ``foreground`` only evicts the classified provider cache (the argv
-    changed, the classification is stale). Unknown kinds and foreign addresses
-    never escape this function: the wire emits kinds the schema does not list
-    (``foreground`` was observed live), so additive kinds must stay inert.
+    ``foreground`` only evicts the classified provider memo (the argv
+    changed, the memo for the old argv is dead weight). The eviction runs
+    before the watched filter so unwatched terminals evict too: the memo is
+    keyed by ``(address, argv)`` and self-corrects on the next listing
+    either way, so this stays memory hygiene. Unknown kinds and foreign
+    addresses never escape this function: the wire emits kinds the schema
+    does not list (``foreground`` was observed live), so additive kinds must
+    stay inert.
     """
     address = params.get("terminal")
-    if not isinstance(address, str) or address not in watched:
+    if not isinstance(address, str):
         return ()
     kind = params.get("type")
+    if kind == "foreground":
+        for stale in [key for key in provider_cache if key[0] == address]:
+            del provider_cache[stale]
+        return ()
+    if address not in watched:
+        return ()
     if kind == "status":
         data = params.get("data")
         status = _status_from_event(data if isinstance(data, Mapping) else {})
@@ -198,8 +208,6 @@ def translate_event(
         return (MuxEvent(kind="agent_status", window_id=address, status=status),)
     if kind in _EVT_TERMINAL_DIED:
         return (MuxEvent(kind="window_died", window_id=address),)
-    if kind == "foreground":
-        provider_cache.pop(address, None)
     return ()
 
 

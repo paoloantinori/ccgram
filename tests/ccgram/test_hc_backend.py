@@ -25,6 +25,7 @@ from ccgram.multiplexer.hc import (
     HcManager,
     IDENTITY_SCRUB_ENV,
 )
+from ccgram.multiplexer.hc_events import translate_event
 from ccgram.multiplexer.jsonrpc_socket import SocketRpcError
 
 
@@ -387,6 +388,59 @@ class TestListingProjection:
         assert await manager.list_windows_for_reconciliation() is None
         assert await manager.list_windows() == []
 
+    async def test_missing_reported_flag_parses_as_unreported(self) -> None:
+        # ``reported`` is outside the schema's required list: its absence is a
+        # normal unreported terminal, not a poisoned listing.
+        record = _term("t1", argv=("claude",))
+        del record["reported"]
+        fake = _listing(record)
+        windows = await _manager(fake).list_windows_for_reconciliation()
+        assert windows is not None
+        assert [window.window_id for window in windows] == ["t1"]
+
+    async def test_present_non_boolean_reported_is_malformed(self) -> None:
+        record = _term("t1", argv=("claude",))
+        record["reported"] = "yes"
+        fake = _listing(record)
+        manager = _manager(fake)
+        assert await manager.list_windows_for_reconciliation() is None
+        assert await manager.list_windows() == []
+
+    async def test_shell_argv_change_reclassifies_through_the_listing(
+        self,
+    ) -> None:
+        # The Herdr Mobile flow the reviewer reproduced: a terminal first seen
+        # as a shell stays observable, then its argv changes to an agent. The
+        # foreground event lands while the terminal is still unwatched, and
+        # the next listing must stamp it eligible with the agent provider.
+        shell = _term("t1", argv=("bash",))
+        fake = _listing(shell)
+        manager = _manager(fake)
+        assert await manager.list_windows() == []
+
+        events = translate_event(
+            {
+                "type": "foreground",
+                "terminal": "t1",
+                "seq": 1,
+                "data": {"argv": ["claude"]},
+            },
+            frozenset(),
+            manager._provider_cache,  # noqa: SLF001 (pins the memo eviction)
+        )
+        assert events == ()
+        assert not any(
+            key[0] == "t1" for key in manager._provider_cache  # noqa: SLF001
+        )
+
+        fake.results["terminal.list"] = {
+            "terminals": [_term("t1", argv=("claude",))],
+            "hidden_finished": 0,
+        }
+        windows = await manager.list_windows()
+        assert [window.window_id for window in windows] == ["t1"]
+        assert windows[0].pane_current_command == "claude"
+
 
 class TestGuardFailClosed:
     async def test_foreign_ids_never_reach_the_transport(self) -> None:
@@ -427,13 +481,24 @@ class TestWindowExists:
         )
         assert await _manager(fake).window_exists("t1") is False
 
-    async def test_removed_race_kind_is_confirmed_absence(self) -> None:
-        # The rm self-removal racing the kill: unquoted message, same kind.
+    async def test_removed_race_kind_without_a_quoted_name_stays_unknown(self) -> None:
+        # The rm-race kill-response spelling (probed): unquoted message, kind
+        # not_found. It does not name the address quoted, so D14 keeps it
+        # unknown instead of guessing which terminal the refusal means.
         fake = FakeHc().on(
             "terminal.get",
             SocketRpcError("t1 was removed", -32000, {"kind": "not_found"}),
         )
-        assert await _manager(fake).window_exists("t1") is False
+        assert await _manager(fake).window_exists("t1") is None
+
+    async def test_not_found_naming_another_address_stays_unknown(self) -> None:
+        # "t2" is a prefix of "t2c" in message text: the kind alone cannot
+        # confirm absence of THIS address.
+        fake = FakeHc().on(
+            "terminal.get",
+            SocketRpcError('no terminal "t2c"', -32000, {"kind": "not_found"}),
+        )
+        assert await _manager(fake).window_exists("t2") is None
 
     async def test_prose_fallback_needs_the_quoted_address(self) -> None:
         # No data payload (a kind not carried on the wire): the quoted-address
@@ -656,10 +721,19 @@ class TestLifecycle:
         for outcome in (
             {"address": "t1", "state": "finished"},
             SocketRpcError('no terminal "t1"', -32000, not_found),
-            SocketRpcError("t1 was removed", -32000, not_found),
         ):
             fake = FakeHc().on("terminal.kill", outcome)
             assert await _manager(fake).kill_window("t1") is True
+
+    async def test_kill_rm_race_without_a_quoted_name_reports_failure(self) -> None:
+        # The unquoted rm-race spelling (probed on the kill response) does not
+        # name the address quoted, so the kill reports failure and the poll's
+        # liveness backstop owns the cleanup.
+        fake = FakeHc().on(
+            "terminal.kill",
+            SocketRpcError("t1 was removed", -32000, {"kind": "not_found"}),
+        )
+        assert await _manager(fake).kill_window("t1") is False
 
     async def test_kill_other_failure_is_false(self) -> None:
         fake = FakeHc().on("terminal.kill", SocketRpcError("hc socket timed out"))

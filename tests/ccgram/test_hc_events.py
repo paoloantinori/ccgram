@@ -233,7 +233,7 @@ class TestStatusFromRecord:
 
 
 def _translate(kind: str, terminal: str = "t1", data: dict | None = None):
-    cache: dict[str, str] = {"t1": "claude"}
+    cache: dict[tuple[str, tuple[str, ...]], str] = {("t1", ("claude",)): "claude"}
     params: dict = {"type": kind, "terminal": terminal, "seq": 1}
     if data is not None:
         params["data"] = data
@@ -290,7 +290,25 @@ def test_keep_is_the_flag_not_the_recovery() -> None:
 def test_foreground_only_evicts_the_provider_cache() -> None:
     events, cache = _translate("foreground", data={"argv": ["vim"]})
     assert events == ()
-    assert "t1" not in cache
+    assert not any(key[0] == "t1" for key in cache)
+
+
+def test_foreground_evicts_even_when_the_terminal_is_unwatched() -> None:
+    # The argv-change memo invalidation must not depend on the watched set:
+    # the event for a not-yet-adopted terminal still lands here.
+    cache: dict[tuple[str, tuple[str, ...]], str] = {
+        ("t2", ("bash",)): "",
+        ("t2", ("claude",)): "claude",
+        ("t3", ("claude",)): "claude",
+    }
+    events = translate_event(
+        {"type": "foreground", "terminal": "t2", "seq": 1, "data": {"argv": ["vim"]}},
+        frozenset({"t1"}),
+        cache,
+    )
+    assert events == ()
+    assert not any(key[0] == "t2" for key in cache)
+    assert ("t3", ("claude",)) in cache
 
 
 @pytest.mark.parametrize(
@@ -299,7 +317,7 @@ def test_foreground_only_evicts_the_provider_cache() -> None:
 def test_inert_kinds_yield_nothing(kind: str) -> None:
     events, cache = _translate(kind)
     assert events == ()
-    assert cache == {"t1": "claude"}
+    assert cache == {("t1", ("claude",)): "claude"}
 
 
 @pytest.mark.parametrize(
@@ -307,15 +325,14 @@ def test_inert_kinds_yield_nothing(kind: str) -> None:
     [
         ("status", "t2"),
         ("finished", "machine/t7"),
-        ("foreground", "w2:p1"),
     ],
 )
 def test_foreign_addresses_never_translate(kind: str, terminal: str) -> None:
-    cache: dict[str, str] = {}
+    cache: dict[tuple[str, tuple[str, ...]], str] = {("t1", ("claude",)): "claude"}
     events = translate_event(
         {"type": kind, "terminal": terminal, "seq": 1, "data": {"state": "idle"}},
         frozenset({"t1"}),
         cache,
     )
     assert events == ()
-    assert cache == {}
+    assert cache == {("t1", ("claude",)): "claude"}

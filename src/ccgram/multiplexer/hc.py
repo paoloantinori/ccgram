@@ -290,7 +290,9 @@ def _parse_terminal(entry: object) -> _HcTerminalRecord:
     state = entry.get("state")
     if state not in ("live", "finished"):
         raise HcMalformedRecordError(f"terminal state is unknown: {state!r}")
-    reported = entry.get("reported")
+    # Absent means the terminal never reported a status (the flag is not in
+    # the schema's required list); a present non-boolean is malformed.
+    reported = entry.get("reported", False)
     if not isinstance(reported, bool):
         raise HcMalformedRecordError("terminal reported flag is not a boolean")
     status = entry.get("status")
@@ -333,21 +335,24 @@ def _error_kind(exc: BaseException) -> str | None:
 
 
 def _names_absence(exc: BaseException, address: str) -> bool:
-    """Whether *exc* is hc's refusal for a terminal already gone.
+    """Whether *exc* is hc's refusal for *address* already gone.
 
-    Confirmed signal (probed 2026-12-11): ``data.kind == "not_found"``, which
-    covers both message spellings (``no terminal "t1d"`` for a never-known or
-    fully removed address, ``t2k was removed`` for the rm self-removal racing
-    the kill response). The prose match is a fallback for refusal kinds not
-    yet probed on the wire and requires the address quoted: a bare substring
-    would let ``t2`` match the refusal naming ``t2c``.
+    Design D14: the refusal must name THIS address. ``data.kind ==
+    "not_found"`` is necessary but not sufficient, so the address must also
+    appear quoted in the message (probed 2026-12-11: ``terminal.get`` on a
+    never-known or fully removed terminal answers ``no terminal "t1d"``;
+    the refusal's ``data`` carries no address field). A refusal that does
+    not name the address quoted (``t2`` is a prefix of ``t2c`` in message
+    text) stays unknown: the caller's None path.
     """
-    if _error_kind(exc) == "not_found":
-        return True
     message = getattr(exc, "message", "")
-    return isinstance(message, str) and (
-        f'"{address}"' in message and "no terminal" in message
-    )
+    if not isinstance(message, str):
+        return False
+    named = f'"{address}"' in message
+    if _error_kind(exc) == "not_found":
+        return named
+    return named and "no terminal" in message
+
 
 
 def _key_names(tokens: Sequence[str]) -> list[str]:
@@ -416,7 +421,7 @@ class HcManager:
             if own_terminal_id is not None
             else os.environ.get("HC_TERMINAL_ID", "")
         ).casefold()
-        self._provider_cache: dict[str, str] = {}
+        self._provider_cache: dict[tuple[str, tuple[str, ...]], str] = {}
         self._owner_cache: dict[tuple[str, str], str] = {}
         self._core_identity: str | None = None
 
@@ -530,16 +535,20 @@ class HcManager:
         return records
 
     def _classify(self, record: _HcTerminalRecord) -> str:
-        """Classify (and cache) the record's foreground provider, '' if none.
+        """Classify (and memoize) the record's foreground provider, '' if none.
 
-        The empty classification is cached too: shells stop being
-        reclassified on every poll second, and a ``foreground`` event evicts
-        the entry when the argv changes.
+        The memo is keyed by ``(address, argv)`` so it is a pure memo of
+        ``classify(argv)``: the listing that reports a changed argv recomputes
+        the provider on its own (the Herdr Mobile flow: a terminal first seen
+        as a shell later runs an agent). The empty classification is cached
+        too, so shells stop being reclassified on every poll second;
+        foreground-event eviction is memory hygiene, not correctness.
         """
-        provider = self._provider_cache.get(record.address)
+        key = (record.address, record.argv)
+        provider = self._provider_cache.get(key)
         if provider is None:
             provider = _classify_argv(record.argv)
-            self._provider_cache[record.address] = provider
+            self._provider_cache[key] = provider
         return provider
 
     def _is_eligible(self, record: _HcTerminalRecord, provider: str) -> bool:
@@ -689,9 +698,9 @@ class HcManager:
     async def window_exists(self, window_id: str) -> bool | None:
         """Targeted probe: True live, False gone, None when it cannot say.
 
-        A refusal confirming this address (``data.kind == "not_found"``) is a
-        confirmed absence; a transport failure or any other refusal is never
-        one.
+        A ``not_found`` refusal naming this address quoted (probed:
+        ``no terminal "t1d"``) is a confirmed absence; a transport failure,
+        any other refusal, or one naming a different terminal is never one.
         """
         if not is_hc_terminal_address(window_id):
             return None
@@ -938,11 +947,12 @@ class HcManager:
     async def kill_window(self, window_id: str) -> bool:
         """Kill the terminal; a refusal confirming it gone counts as success.
 
-        ccgram-created terminals carry ``rm: true`` and self-remove on exit,
-        which races the kill response into a ``not_found`` refusal (probed:
-        ``t2k was removed`` with ``data.kind == "not_found"``). The goal state
-        (the terminal is gone) is reached either way, so that refusal is a
-        success, not a failure.
+        ccgram-created terminals carry ``rm: true`` and self-remove on exit.
+        ``terminal.get`` after that race answers the quoted ``not_found``
+        spelling, which still confirms absence; the unquoted kill-response
+        spelling (``t2k was removed``, probed) does not name the address
+        quoted, so that race reports failure and the poll's liveness
+        backstop owns the cleanup instead.
         """
         if not is_hc_terminal_address(window_id):
             return False
