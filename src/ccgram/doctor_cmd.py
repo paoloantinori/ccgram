@@ -120,14 +120,18 @@ def _check_hc() -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 (surface any backend failure verbatim)
         return _FAIL, f"hc daemon unreachable: {exc}"
 
-    # Lazy: the version pin lives with the native attestation stack.
-    from .multiplexer.native_process import _NATIVE_VERSIONS, native_version_matches
+    # Lazy: the version floor lives with the native attestation stack.
+    from .multiplexer.native_process import (
+        _NATIVE_FLOOR_BACKENDS,
+        native_version_matches,
+    )
 
     if not native_version_matches(_HC_BACKEND, hc_path):
+        major, minor, patch = _NATIVE_FLOOR_BACKENDS[_HC_BACKEND]
         return (
             _WARN,
-            f"hc server reachable ({socket}); hc version does not match the "
-            f"reviewed pin {_NATIVE_VERSIONS[_HC_BACKEND]}, so native "
+            f"hc server reachable ({socket}); hc version is below the "
+            f"reviewed floor {major}.{minor}.{patch}, so native "
             "topic-mark writes will be refused until ccgram is updated",
         )
     return _PASS, f"hc server reachable ({socket})"

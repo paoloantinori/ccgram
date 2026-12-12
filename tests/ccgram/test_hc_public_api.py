@@ -270,13 +270,14 @@ async def test_mark_write_arms_the_guard_before_dispatch_and_settles_after(
     namespace = "darwin-local" if platform == "darwin" else "linux:1:2:3:4"
     start = "darwin:100:200" if platform == "darwin" else "linux:100"
     kind, width = ("cdhash", 40) if platform == "darwin" else ("sha256", 64)
+    token = native_process._attested_token("hc")
     identity = native_process.NativeProcessIdentity(
         "11111111-1111-4111-8111-111111111111",
         "22222222-2222-4222-8222-222222222222",
         namespace,
         123,
         start,
-        f"{platform}:hc:0.1.22:{kind}:" + "a" * width,
+        f"{platform}:hc:{token}:{kind}:" + "a" * width,
     )
     monkeypatch.setattr(
         native_process, "capture_native_process", lambda *_a, **_k: identity

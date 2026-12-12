@@ -196,6 +196,76 @@ def test_real_own_process_birth_is_canonical_and_stable():
     assert native._process_start(os.getpid()) == start
 
 
+@pytest.fixture
+def fake_version(monkeypatch):
+    def report(report_stdout: str) -> None:
+        class _Run:
+            stdout = report_stdout
+            returncode = 0
+
+        monkeypatch.setattr(native.subprocess, "run", lambda *_a, **_k: _Run())
+
+    return report
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("hc 0.1.22\n", True),
+        ("hc 0.1.23\n", True),
+        ("hc 0.1.21\n", False),
+        ("hc 0.2.0\n", False),
+        ("hc 1.0.0\n", False),
+        ("hc 0.1\n", False),
+        ("hc bogus\n", False),
+        ("hc 0.1.22 extra\n", False),
+        ("\n", False),
+    ],
+)
+def test_hc_version_floor_accepts_only_the_reviewed_generation(
+    fake_version, stdout, expected
+):
+    fake_version(stdout)
+
+    assert native.native_version_matches("hc", "/trusted") is expected
+
+
+@pytest.mark.parametrize(
+    ("backend", "stdout", "expected"),
+    [
+        ("herdr", "herdr 0.9.5\n", True),
+        ("herdr", "herdr 0.9.6\n", False),
+        ("tmux", "tmux 3.8\n", True),
+        ("tmux", "tmux 3.9\n", False),
+    ],
+)
+def test_other_backends_keep_the_exact_pin(fake_version, backend, stdout, expected):
+    fake_version(stdout)
+
+    assert native.native_version_matches(backend, "/trusted") is expected
+
+
+def test_hc_witness_prefix_is_generation_stable(monkeypatch, mac_scope, fake_version):
+    code = f"darwin:hc:{native._attested_token('hc')}:cdhash:" + "a" * 40
+    saved = replace(witness(), backend="hc", code_id=code, pin_path=None)
+    assert native.valid_saved_witness(saved)
+
+    # The Herdr app auto-updated the core within its generation.
+    monkeypatch.setattr(
+        native, "_NATIVE_VERSIONS", {**native._NATIVE_VERSIONS, "hc": "0.1.23"}
+    )
+    fake_version("hc 0.1.23\n")
+
+    assert native.native_version_matches("hc", "/trusted")
+    assert native.valid_saved_witness(saved)
+    assert not native.valid_saved_witness(
+        replace(saved, code_id="darwin:hc:0.2:cdhash:" + "a" * 40)
+    )
+    assert not native.valid_saved_witness(
+        replace(saved, code_id="darwin:hc:0.1:cdhash:" + "a" * 39)
+    )
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="public macOS Security APIs")
 def test_real_macos_code_primitive_matches_exact_kernel_peer():
     with TemporaryDirectory(prefix="ccg-code-", dir="/tmp") as directory:

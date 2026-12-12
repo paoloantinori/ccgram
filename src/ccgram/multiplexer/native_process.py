@@ -31,6 +31,11 @@ _CDHASH_BYTES = 20
 _LINUX_NAMESPACE_FIELDS = 5
 # These are the versions whose local handler/FD-transfer contracts were reviewed.
 _NATIVE_VERSIONS = {"agterm": "0.42.3", "hc": "0.1.22", "herdr": "0.9.5", "tmux": "3.8"}
+# herdr-core only moves forward within its generation (its updater refuses
+# cross-generation jumps), so hc attests the reviewed generation at or above
+# its floor instead of one exact patch release.
+_NATIVE_FLOOR_BACKENDS = {"hc": (0, 1, 22)}
+_VERSION_COMPONENTS = 3
 _NONCE_RE = re.compile(r"[0-9a-f]{32}")
 _DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,19}")
 
@@ -39,8 +44,38 @@ _DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,19}")
 _SOCKET_DIRECT_BACKENDS = frozenset({"herdr", "hc"})
 
 
+def _parse_version(token: str) -> tuple[int, int, int] | None:
+    parts = token.split(".")
+    if len(parts) != _VERSION_COMPONENTS or not all(
+        _DECIMAL_RE.fullmatch(part) for part in parts
+    ):
+        return None
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def _version_matches_policy(backend: str, version: str) -> bool:
+    floor = _NATIVE_FLOOR_BACKENDS.get(backend)
+    if floor is None:
+        return version == _NATIVE_VERSIONS[backend]
+    parsed = _parse_version(version)
+    return parsed is not None and parsed[:2] == floor[:2] and parsed[2] >= floor[2]
+
+
+def _attested_token(backend: str) -> str:
+    """Version token attested in code_id and witness prefixes.
+
+    Floor backends attest their generation prefix, so saved witnesses stay
+    valid across same-generation patch upgrades; the rest attest the exact
+    reviewed version.
+    """
+    floor = _NATIVE_FLOOR_BACKENDS.get(backend)
+    if floor is None:
+        return _NATIVE_VERSIONS[backend]
+    return f"{floor[0]}.{floor[1]}"
+
+
 def native_version_matches(backend: str, binary: str | Path) -> bool:
-    """Whether *binary* reports the exact reviewed version for *backend*.
+    """Whether *binary* reports an attested version for *backend*.
 
     Owns the version flag (tmux answers ``-V``; every other backend
     ``--version``) and the ``f"{backend} {version}"`` output contract.
@@ -56,9 +91,10 @@ def native_version_matches(backend: str, binary: str | Path) -> bool:
         )
     except OSError, subprocess.TimeoutExpired:
         return False
-    return not version.returncode and version.stdout.strip() == (
-        f"{backend} {_NATIVE_VERSIONS[backend]}"
-    )
+    reported = version.stdout.strip()
+    if version.returncode or not reported.startswith(f"{backend} "):
+        return False
+    return _version_matches_policy(backend, reported[len(f"{backend} ") :])
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,7 +314,9 @@ def _native_binary(backend: str, binary: str) -> Path:
         if (
             executable.parent.name != "MacOS"
             or info.get("CFBundleIdentifier") != "com.umputun.agterm"
-            or info.get("CFBundleShortVersionString") != _NATIVE_VERSIONS[backend]
+            or not _version_matches_policy(
+                backend, info.get("CFBundleShortVersionString", "")
+            )
         ):
             raise ValueError("Unreviewed agterm native package")
         name = info.get("CFBundleExecutable")
@@ -482,7 +520,7 @@ def capture_native_process(
         if not _canonical_scope(host, boot, namespace):
             raise ValueError("Unproved native host/boot/namespace")
         kind = "cdhash" if sys.platform == "darwin" else "sha256"
-        code_id = f"{sys.platform}:{backend}:{_NATIVE_VERSIONS[backend]}:{kind}:{code}"
+        code_id = f"{sys.platform}:{backend}:{_attested_token(backend)}:{kind}:{code}"
         return NativeProcessIdentity(host, boot, namespace, pid, before, code_id)
     except (
         OSError,
@@ -554,7 +592,7 @@ def valid_saved_witness(witness: TopicMarkWriteWitness) -> bool:
         return False
     namespace_ok = _valid_namespace(witness.namespace_id, platform)
     kind, width = ("cdhash", 40) if platform == "darwin" else ("sha256", 64)
-    prefix = f"{platform}:{witness.backend}:{_NATIVE_VERSIONS[witness.backend]}:{kind}:"
+    prefix = f"{platform}:{witness.backend}:{_attested_token(witness.backend)}:{kind}:"
     digest = witness.code_id.removeprefix(prefix)
     return bool(
         namespace_ok

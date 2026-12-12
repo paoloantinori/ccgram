@@ -626,6 +626,26 @@ class TestCheckHc:
         assert status == "fail"
         assert "not found" in msg
 
+    def test_same_generation_patch_passes_the_floor(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc"
+        )
+        monkeypatch.setenv("CCGRAM_HC_SOCKET", "/tmp/hc.sock")
+        monkeypatch.setattr(
+            "ccgram.multiplexer.get_multiplexer", lambda _name: _FakeHerdrBackend()
+        )
+
+        class _Version:
+            stdout = "hc 0.1.23\n"
+            returncode = 0
+
+        monkeypatch.setattr(
+            "ccgram.doctor_cmd.subprocess.run", lambda *_a, **_k: _Version()
+        )
+        status, msg = _check_hc()
+        assert status == "pass"
+        assert "reachable" in msg
+
     def test_version_pin_mismatch_warns_with_reachability(self, monkeypatch) -> None:
         monkeypatch.setattr(
             "ccgram.doctor_cmd.shutil.which", lambda _cmd: "/usr/bin/hc"
