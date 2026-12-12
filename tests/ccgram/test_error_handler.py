@@ -128,7 +128,10 @@ class TestErrorHandlerStaleCallback:
     async def test_successful_poll_resets_conflict_grace_period(self) -> None:
         ctx = _make_context(Conflict("409 Conflict"))
 
-        with patch("ccgram.bot.time.monotonic", side_effect=[100.0, 1_000.0]):
+        # Three values: patching ccgram.bot.time.monotonic mutates the shared
+        # stdlib time module, and poll_liveness.record_poll_success reads the
+        # same module, so the success stamp consumes the middle value.
+        with patch("ccgram.bot.time.monotonic", side_effect=[100.0, 100.0, 1_000.0]):
             await _error_handler(None, ctx)
             _record_successful_poll()
             await _error_handler(None, ctx)

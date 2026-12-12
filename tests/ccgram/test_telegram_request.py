@@ -5,8 +5,12 @@ from pathlib import Path
 import tomllib
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import time
+from datetime import timedelta
+
 import pytest
-from telegram.error import Conflict, NetworkError, TimedOut
+
+from telegram.error import Conflict, NetworkError, RetryAfter, TimedOut
 from telegram.request import HTTPXRequest
 
 from ccgram.bot import create_bot
@@ -264,3 +268,119 @@ class TestProjectDependencies:
             and "socks" in dependency.partition("[")[2].partition("]")[0].split(",")
             for dependency in dependencies
         )
+
+
+class TestPollLaneRetryAfter:
+    """Task-75: a 429 on getUpdates must never park the updater silently.
+
+    PTB's network retry loop sleeps ``retry_after`` seconds with no log above
+    debug and no error callback, holding no long poll while it sleeps. The
+    poll lane caps that wait, logs it at warning, and re-raises TimedOut so
+    the loop retries immediately afterwards."""
+
+    async def test_poll_lane_caps_and_logs_retry_after(self) -> None:
+        request = ResilientPollingHTTPXRequest(poll_lane=True, retry_after_cap_s=0.05)
+        with (
+            patch.object(
+                HTTPXRequest,
+                "post",
+                AsyncMock(side_effect=RetryAfter(timedelta(seconds=3600))),
+            ),
+            patch("ccgram.telegram_request.logger") as mock_logger,
+        ):
+            started = time.monotonic()
+            with pytest.raises(TimedOut):
+                await request.post("u")
+
+        assert time.monotonic() - started < 2.0
+        warnings = [
+            c
+            for c in mock_logger.warning.call_args_list
+            if c.args and "rate limited" in c.args[0]
+        ]
+        assert len(warnings) == 1
+        assert warnings[0].args[1] == 0.05
+
+    async def test_poll_lane_honors_small_retry_after(self) -> None:
+        request = ResilientPollingHTTPXRequest(poll_lane=True, retry_after_cap_s=30.0)
+        with patch.object(
+            HTTPXRequest,
+            "post",
+            AsyncMock(side_effect=RetryAfter(timedelta(seconds=0.05))),
+        ):
+            started = time.monotonic()
+            with pytest.raises(TimedOut):
+                await request.post("u")
+
+        assert time.monotonic() - started >= 0.05
+
+    async def test_non_poll_lane_lets_retry_after_propagate(self) -> None:
+        """Bot API sends keep PTB's RetryAfter semantics; the ccgram rate
+        limiter owns their retry loop."""
+        request = ResilientPollingHTTPXRequest(poll_lane=False)
+        with (
+            patch.object(
+                HTTPXRequest,
+                "post",
+                AsyncMock(side_effect=RetryAfter(timedelta(seconds=3600))),
+            ),
+            pytest.raises(RetryAfter),
+        ):
+            await request.post("u")
+
+    async def test_poll_lane_stamps_liveness_activity(self) -> None:
+        from ccgram.poll_liveness import (
+            reset_for_testing,
+            seconds_since_poll_activity,
+        )
+
+        reset_for_testing()
+        request = ResilientPollingHTTPXRequest(poll_lane=True)
+        with patch.object(HTTPXRequest, "post", AsyncMock(return_value=[])):
+            await request.post("u")
+
+        assert seconds_since_poll_activity() is not None
+        reset_for_testing()
+
+    async def test_poll_lane_escalates_on_consecutive_capped_429s(self) -> None:
+        """A client must not sit in a tight capped-retry cycle against active
+        flood control: consecutive 429s double the effective cap, bounded by
+        the delay Telegram asked for, and a success clears the streak."""
+        request = ResilientPollingHTTPXRequest(poll_lane=True, retry_after_cap_s=30.0)
+        waits: list[float] = []
+
+        with (
+            patch.object(
+                HTTPXRequest,
+                "post",
+                AsyncMock(side_effect=RetryAfter(timedelta(seconds=3600))),
+            ),
+            patch("ccgram.telegram_request.asyncio.sleep", side_effect=waits.append),
+            patch("ccgram.telegram_request.logger"),
+        ):
+            for _ in range(4):
+                with pytest.raises(TimedOut):
+                    await request.post("u")
+
+        # 30, 60, 120, 240: geometric escalation, still under the 3600 asked.
+        assert waits == [30.0, 60.0, 120.0, 240.0]
+
+        with (
+            patch.object(HTTPXRequest, "post", AsyncMock(return_value=[])),
+            patch("ccgram.telegram_request.logger"),
+        ):
+            await request.post("u")
+
+        with (
+            patch.object(
+                HTTPXRequest,
+                "post",
+                AsyncMock(side_effect=RetryAfter(timedelta(seconds=3600))),
+            ),
+            patch("ccgram.telegram_request.asyncio.sleep", side_effect=waits.append),
+            patch("ccgram.telegram_request.logger"),
+            pytest.raises(TimedOut),
+        ):
+            await request.post("u")
+
+        assert waits[-1] == 30.0

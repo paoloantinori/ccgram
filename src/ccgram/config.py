@@ -95,6 +95,20 @@ def _delivery_watch_gap_bytes() -> int:
         return 256 * 1024
 
 
+def _updater_liveness_stall_s() -> float:
+    """Updater-liveness stall threshold, floored at 0 (disable) and tolerant
+    of empty or non-numeric input so a bad env value cannot break startup.
+    Defaults above the worst healthy getUpdates cycle (read timeout plus
+    long-poll window) so ordinary outages never trip the warning."""
+    try:
+        value = float(os.getenv("CCGRAM_UPDATER_LIVENESS_STALL_S") or 120.0)
+    except ValueError:
+        return 120.0
+    if not math.isfinite(value):
+        return 120.0
+    return max(0.0, value)
+
+
 def _replay_cap_bytes() -> int:
     """Automatic replay-cap threshold in bytes, floored at 0 (disable) and
     tolerant of empty or non-numeric input so a bad env value cannot break
@@ -299,6 +313,7 @@ class Config:
         )
         self.skip_barrier_deadline_s = _skip_barrier_deadline_s()
         self.delivery_watch_gap_bytes = _delivery_watch_gap_bytes()
+        self.updater_liveness_stall_s = _updater_liveness_stall_s()
         self.replay_cap_bytes = _replay_cap_bytes()
         self.failed_receipt_grace_s = _failed_receipt_grace_s()
         self.delivery_watch_escalate_s = _delivery_watch_escalate_s()

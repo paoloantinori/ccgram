@@ -3,11 +3,14 @@
 import asyncio
 import time
 from collections.abc import Callable
+from datetime import timedelta
 
 import httpx
 import structlog
-from telegram.error import NetworkError, TimedOut
+from telegram.error import NetworkError, RetryAfter, TelegramError, TimedOut
 from telegram.request import HTTPXRequest
+
+from .poll_liveness import record_poll_activity
 
 logger = structlog.get_logger()
 
@@ -20,6 +23,16 @@ _RESET_WARN_INTERVAL_S: float = 30.0
 # a laptop link (WiFi roam, NAT rebind, VPN rekey) and PTB recovers on the next
 # request, so it is logged at info; only a sustained run warrants a warning.
 _WARN_AFTER_CONSECUTIVE_RESETS: int = 3
+
+# Upper bound on the wait taken for a 429 RetryAfter on the polling lane.
+# PTB's network retry loop sleeps `retry_after` seconds SILENTLY (its only
+# log for the branch is at debug level and its error callback is not
+# invoked), so a large or repeated retry_after on getUpdates parks the
+# updater with no long poll held and no log line at all. That silent sleep
+# is the terminal state of the 2026-12-11 updater wedge (task-75). ccgram
+# caps the wait and logs it instead; the still-required delay is honored
+# up to the cap, then the poll retries.
+_RETRY_AFTER_CAP_S: float = 30.0
 
 
 class ResilientPollingHTTPXRequest(HTTPXRequest):
@@ -41,13 +54,18 @@ class ResilientPollingHTTPXRequest(HTTPXRequest):
         *args,
         on_success: Callable[[], None] | None = None,
         request_name: str = "Telegram",
+        poll_lane: bool = False,
+        retry_after_cap_s: float = _RETRY_AFTER_CAP_S,
         **kwargs,
     ) -> None:  # type: ignore[no-untyped-def]
         super().__init__(*args, **kwargs)
         self._on_success = on_success
         self.request_name = request_name
+        self._poll_lane = poll_lane
+        self._retry_after_cap_s = retry_after_cap_s
         self._last_reset_warn_ts: float | None = None
         self._consecutive_resets = 0
+        self._consecutive_retry_after = 0
         self._reset_lock = asyncio.Lock()
         self._client_close_tasks: set[asyncio.Task[None]] = set()
 
@@ -94,13 +112,71 @@ class ResilientPollingHTTPXRequest(HTTPXRequest):
         return False
 
     async def post(self, *args, **kwargs):  # type: ignore[override]
-        result = await super().post(*args, **kwargs)
+        try:
+            result = await super().post(*args, **kwargs)
+        except RetryAfter as exc:
+            if not self._poll_lane:
+                raise
+            waited_s = await self._handle_poll_retry_after(exc)
+            record_poll_activity()
+            raise TimedOut(
+                f"getUpdates rate limited; waited {waited_s:.1f}s"
+                f" (retry_after capped at {self._retry_after_cap_s:.0f}s)"
+            ) from exc
+        except TelegramError:
+            # A TelegramError answer means the request completed and Telegram
+            # spoke to us; a cycle ended. Cancellation and transport-level
+            # surprises that never reached Telegram must not refresh the
+            # wedge-detection clock.
+            if self._poll_lane:
+                record_poll_activity()
+            raise
         # BaseRequest.post validates the Bot API response before returning.
         self._last_reset_warn_ts = None
         self._consecutive_resets = 0
+        self._consecutive_retry_after = 0
+        if self._poll_lane:
+            record_poll_activity()
         if self._on_success is not None:
             self._on_success()
         return result
+
+    async def _handle_poll_retry_after(self, exc: RetryAfter) -> float:
+        """Cap and log a 429 on the polling lane instead of sleeping silently.
+
+        PTB's network retry loop would sleep `retry_after` seconds with no
+        log above debug and no error callback, holding no long poll while it
+        sleeps. Waiting here honors the required delay up to the cap; the
+        re-raised TimedOut makes the loop retry immediately afterwards.
+
+        Consecutive capped 429s double the effective cap (bounded by the
+        delay Telegram itself asked for), so a client cannot sit in a tight
+        capped-retry cycle against active flood control: the escalation
+        converges to honoring the full retry_after within a few rounds.
+        Returns the seconds actually waited.
+        """
+        retry_after = exc.retry_after
+        wait_s = (
+            retry_after.total_seconds()
+            if isinstance(retry_after, timedelta)
+            else float(retry_after)
+        )
+        effective_cap_s = min(
+            self._retry_after_cap_s * (2**self._consecutive_retry_after), wait_s
+        )
+        self._consecutive_retry_after += 1
+        clamped_s = min(max(wait_s, 0.0), effective_cap_s)
+        logger.warning(
+            "getUpdates rate limited by Telegram; retrying in %.1fs"
+            " (retry_after=%.1fs, cap=%.1fs, consecutive=%d)",
+            clamped_s,
+            wait_s,
+            self._retry_after_cap_s,
+            self._consecutive_retry_after,
+        )
+        if clamped_s > 0:
+            await asyncio.sleep(clamped_s)
+        return clamped_s
 
     async def do_request(self, *args, **kwargs):  # type: ignore[override]
         failed_client = self._client

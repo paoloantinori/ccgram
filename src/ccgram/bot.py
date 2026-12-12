@@ -43,6 +43,7 @@ from .handlers.topics import new_command
 from .handlers.topics.directory_browser import clear_browse_state
 from .session import session_manager
 from .telegram_rate_limiter import CCGramAIORateLimiter, retry_after_seconds
+from .poll_liveness import record_poll_success
 from .telegram_request import ResilientPollingHTTPXRequest
 from .thread_router import thread_router
 
@@ -186,6 +187,7 @@ def polling_conflict_requires_restart() -> bool:
 
 def _record_successful_poll() -> None:
     _polling_conflict_state.record_success()
+    record_poll_success()
 
 
 def is_user_allowed(user_id: int | None) -> bool:
@@ -322,6 +324,7 @@ def create_bot() -> Application:
                 connection_pool_size=1,
                 read_timeout=_GET_UPDATES_READ_TIMEOUT_S,
                 request_name="getUpdates",
+                poll_lane=True,
                 on_success=_record_successful_poll,
             )
         )

@@ -22,6 +22,7 @@ from ...session_protocol.telegram import TelegramSessionAdapter
 from ..live.live_view import tick_live_views
 from .delivery_watch import check_delivery_wedges
 from .orphan_watch import check_orphan_bindings
+from .updater_liveness import check_updater_liveness
 from ..topics.topic_deletion import cleanup_retired_topics
 from ..topics.topic_provisioning_recovery import recover_topic_provisioning
 from ..topics.topic_lifecycle import (
@@ -96,6 +97,11 @@ async def run_periodic_tasks(
         # Truly last: the orphan pass guards its own per-window errors, so
         # a raise inside it cannot skip anything that still owes a run.
         await check_orphan_bindings(client, all_windows)
+        # Task-75: the updater can wedge with no log at all; this gate runs
+        # on the monitor side, which survives an updater wedge, so it is the
+        # only in-process witness able to raise the alarm. Kept after every
+        # peer so a raise here cannot skip any of them either.
+        check_updater_liveness()
 
 
 async def run_lifecycle_tasks(

@@ -1,6 +1,6 @@
 # Task 75: updater Telegram si inceppa dopo tempesta di timeout
 
-Status: open (incidente live 2026-12-11 16:26-17:07; mitigato con restart di entrambi i bridge, verificato; causa radice aperta)
+Status: fixed-in-branch (causa radice trovata e riparata su work/task75-updater-wedge, post-mortem sotto; deploy da parte dell orchestrator)
 
 ## Incidente (tutti i fatti verificati)
 
@@ -22,3 +22,25 @@ Il percorso resilient di telegram_request.py ("Reset Telegram HTTP client after 
 ## DoD
 
 Batteria completa; riproduzione del wedge in test (simulare la tempesta di timeout sul transport injectato); fix con test che pinni la ripresa del poller; watchdog aggiornato con prova; post-mortem in questo file con la catena causale completa.
+
+## Post-mortem (2026-12-12, task-75 fix su work/task75-updater-wedge)
+
+### Catena causale (ogni anello nel codice)
+
+1. Degradazione della rete: il long-poll getUpdates va in read timeout (PTB `HTTPXRequest.do_request` traduce `httpx.TimeoutException` in `TimedOut`, _httpxrequest.py:294-305). Corrisponde alla tempesta 16:26-16:44.
+2. Il transport resilient di ccgram fa reset del client e ri-alza TimedOut, loggando (src/ccgram/telegram_request.py `do_request`). Corrisponde alle righe "Reset Telegram HTTP client (getUpdates) after TimedOut".
+3. PTB `network_retry_loop` tratta TimedOut con `cur_interval = 0` (telegram/ext/_utils/networkloop.py:198-205): retry immediato, zero backoff. Il ciclo reset+poll martella l'endpoint getUpdates per tutta la tempesta.
+4. A tempesta finita l'edge inizia a rispondere 429 con `parameters.retry_after` invece di far scadere il timeout: PTB `_request_wrapper` alza `RetryAfter` (_baserequest.py:349-351). ORIGINE INFERITA (un 429 non produce alcuna riga di log; nessuna prova diretta nel journal), coerente con la timbratura: i log di reset cessano esattamente quando la risposta cambia da hang a 429.
+5. MECCANISMO DEL WEDGE (dimostrato nel codice): in `network_retry_loop` il ramo RetryAfter imposta `cur_interval = 0.5 + retry_after` e logga SOLO a debug; `on_err_cb` NON viene invocato per RetryAfter (networkloop.py:186 vs 205). Con un retry_after grande (o 429 ripetuti), l'updater dorme in `asyncio.sleep` senza tenere il long-poll e senza alcun log: getMe veloce, monitor trascritti vivo, probe getUpdates?offset=-1 risponde 200 invece di 409. Esattamente lo stato osservato dalle 16:44 al restart 17:05.
+6. Nessun altro stato terminale silenzioso esiste nella catena: ogni altro failure mode logga (reset info/warning, error handler per NetworkError/Conflict generici); il task di polling puo' morire solo per CancelledError (solo via Updater.stop, mai avvenuto). Verifica esaustiva letta su PTB 22.8.
+
+### Fix
+
+- src/ccgram/telegram_request.py: la lane di polling (`poll_lane=True`, solo l'istanza getUpdates di bot.py) intercetta `RetryAfter` in `post`, logga warning "getUpdates rate limited", attende `min(retry_after, cap)` (default 30s, cap iniettabile) e ri-alza `TimedOut` cosicche' PTB riprova subito dopo l'attesa gia' honorata. Il wedge silenzioso diventa impossibile: ogni 429 e' visibile e limitato. Le send (istanza Bot API) restano invariate: il RetryAfter delle send e' gestito dal rate limiter ccgram che gia' logga e fa backoff capato.
+- Watchdog assist in-process: src/ccgram/poll_liveness.py (orologio attivita' per ciclo completato, successo per poll riuscito) + src/ccgram/handlers/polling/updater_liveness.py: warning singolo per stall "telegram updater liveness: stalled Ns without getUpdates cycle" quando ENTRAMBI gli orologi superano CCGRAM_UPDATER_LIVENESS_STALL_S (default 120s; 0 disabilita), a cavallo del gate periodico 60s (lato monitor, sopravvive al wedge dell'updater). Il testo del warning e' contratto esterno per ccgram-watchdog.sh (cc-config, NON toccato qui).
+- Riproduzione end-to-end: tests/ccgram/test_updater_wedge_repro.py guida Updater reale + network_retry_loop contro un falso Bot API locale: 4 poll in hang (TimedOut + reset), poi 3x 429 con retry_after 3600, poi normalita'. SU CODICE PRE-FIX l'update non arriva mai (wait 10s scaduta, l'updater dorme 3600s); POST-FIX arriva in ~4s.
+
+### DoD residual
+
+- ccgram-watchdog.sh non aggiornato (repo cc-config, fuori scope di questo task; la chiave di trigger e' documentata sopra).
+- Backoff anti-martellamento sui TimedOut consecutivi non aggiunto: il cap sul 429 rende lo stato patologico autorientante; PTB resta a retry immediato per TimedOut per design. Residuo accettato.
