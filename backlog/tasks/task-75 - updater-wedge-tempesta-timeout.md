@@ -1,6 +1,6 @@
 # Task 75: updater Telegram si inceppa dopo tempesta di timeout
 
-Status: fixed-in-branch (causa radice trovata e riparata su work/task75-updater-wedge, post-mortem sotto; deploy da parte dell orchestrator)
+Status: Done (fix su fork/main 5e9676b9, merged e deployato su entrambi i bridge 2026-12-12; watchdog trigger aggiunto in cc-config; mac-side sync da fare col prossimo giro)
 
 ## Incidente (tutti i fatti verificati)
 
@@ -42,5 +42,5 @@ Batteria completa; riproduzione del wedge in test (simulare la tempesta di timeo
 
 ### DoD residual
 
-- ccgram-watchdog.sh non aggiornato (repo cc-config, fuori scope di questo task; la chiave di trigger e' documentata sopra).
+- ccgram-watchdog.sh AGGIORNATO 2026-12-12: trigger aggiunto su 'telegram updater liveness: stalled' (cc-config, non committato: appartiene al lavoro live di bird-tuning/sessioni).
 - Backoff anti-martellamento sui TimedOut consecutivi non aggiunto: il cap sul 429 rende lo stato patologico autorientante; PTB resta a retry immediato per TimedOut per design. Residuo accettato.
