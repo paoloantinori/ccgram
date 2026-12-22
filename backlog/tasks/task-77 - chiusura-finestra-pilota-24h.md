@@ -116,3 +116,14 @@ Il dialogo "Trust this folder?" di Claude Code resta da rispondere a mano
 alla prima sessione per cwd (hc keys down enter, o dal terminale): e'
 l'attrito che innesca la quarantena; con il seed fix la risposta non si
 perde piu', arriva dopo il tick di ricollegamento (max ~60-90s).
+
+## Sessione 3 e rilievo decisivo del maintainer (2026-12-22 notte)
+
+Il maintainer ha aperto il terzo topic da Telegram ("ciao", thread 177,
+t7): conferma in campo che da solo Telegram NON si puo' scegliere la
+cartella (l'mru ha bypassato il menu) NE' rispondere ai dialoghi del
+programma (Trust this folder? senza pulsanti raggiungibili; la vista del
+terminale in quarantena e' read-only). Citazione: "se risolvi tu per me,
+mascheriamo il problema e basta". Corretto: i criteri di uso reale si
+misurano senza terminali di servizio. I due gap sono TASK-191 e il
+verdetto del criterio 1 resta rosso finche' non sono risolti o accettati.
