@@ -1,7 +1,7 @@
 ---
 id: TASK-15
 title: Post the #197 ladder response (draft ready, blocked on user approval)
-status: Open
+status: Open (attesa risposta upstream)
 assignee: []
 created_date: '2026-09-04 19:30'
 updated_date: '2026-09-04 19:30'
@@ -19,3 +19,10 @@ STATUS CORRECTION 2026-09-06: the draft was POSTED by the user on
 2026-09-01 08:13 UTC (issue #197, comment verified via API). Not On
 Hold: the ball is with the maintainer (no reply as of 2026-09-06,
 issue still closed).
+
+## Aggiornamento 2026-12-22
+
+Rietichettato "attesa risposta upstream": la risposta e' stata postata dal
+maintainer il 2026-09-01 (STATUS CORRECTION nel corpo, verificata via API).
+Il task resta aperto solo come promemoria della risposta upstream di #197; il
+titolo del file e' storico.

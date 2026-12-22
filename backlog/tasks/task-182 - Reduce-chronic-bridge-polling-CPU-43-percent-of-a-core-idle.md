@@ -1,7 +1,7 @@
 ---
 id: TASK-182
 title: Reduce chronic bridge polling CPU (43% of a core at idle)
-status: Open
+status: Open (richiede decisione di prodotto sul modello di polling a 1s: il residuo non e' riducibile a fix locale)
 assignee: []
 created_date: '2026-10-25 16:20'
 updated_date: '2026-10-25 16:20'

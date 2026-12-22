@@ -1,7 +1,7 @@
 ---
 id: TASK-37
 title: Supervised hard exit after polling-conflict stop (root fix for the not-initialized zombie)
-status: Open
+status: Done (shipped 2026-09-20)
 assignee: []
 created_date: '2026-09-20 09:10'
 updated_date: '2026-09-20 09:10'
@@ -40,3 +40,10 @@ timer arms once per episode (post-grace conflicts repeat). Residual,
 accepted: a user stop during the window exits 1 rather than the signal
 code, so restart.sh may restart a deliberately stopped service; bounded to
 the 300s window and preferable to the zombie.
+
+## Chiusura 2026-12-22
+
+Chiuso durante la triage del backlog: il fix e' stato spedito il 2026-09-20
+(review outcome nel file; os._exit a bot.py:115). Il residuo accettato (stop
+utente nella finestra 300s esce 1 e restart.sh puo' riavviare) e' raccolto in
+TASK-188.

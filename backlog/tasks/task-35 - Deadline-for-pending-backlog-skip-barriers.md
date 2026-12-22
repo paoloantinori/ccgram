@@ -1,7 +1,7 @@
 ---
 id: TASK-35
 title: Give pending backlog-skip barriers a deadline so a stuck notice cannot mute a source forever
-status: Open
+status: Done (shipped 2026-09-20)
 assignee: []
 created_date: '2026-09-20 09:10'
 updated_date: '2026-09-20 09:10'
@@ -43,3 +43,9 @@ barrier whose purge kept failing can retire with pre-skip queue work still
 queued; the double-fault window is 600s and the queued work is bounded, so
 liveness still wins, but purge-then-complete at expiry is the complete
 fix.
+
+## Chiusura 2026-12-22
+
+Chiuso durante la triage del backlog: il fix e' stato spedito il 2026-09-20
+(review outcome nel file). Il residuo accettato (purge-then-complete alla
+scadenza) e' raccolto in TASK-188.

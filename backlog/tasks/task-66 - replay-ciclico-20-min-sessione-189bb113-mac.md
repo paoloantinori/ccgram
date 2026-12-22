@@ -1,6 +1,6 @@
 # Task 66: replay ciclico ogni 20 minuti della coda finale di session 189bb113 (Mac)
 
-Status: open (incident 2026-11-09, Mac bridge, in corso)
+Status: closed 2026-12-22 (non piu' osservabile, NON risolto: vedi chiusura in coda)
 
 ## Sintomi
 
@@ -57,3 +57,14 @@ in-memory e ferma il ciclo finche' non riparte.
 Restart del bridge Mac alle ~15:20 CET ha fermato il burst (dopo 11
 consegne). Il ciclo e' ripreso alle 00:08. La mitigazione resta il
 restart; la prevenzione richiede il pin del meccanismo.
+
+## Chiusura 2026-12-22
+
+Chiuso come NON PIU' OSSERVABILE, non risolto. Il ciclo e' terminato da solo
+l'8 nov alle 17:08 (53 cicli, dal 7 nov 23:15) e la sessione vera era
+828d7e43, non la 189bb113 del titolo (correzione del dossier 2026-11-09). Il
+meccanismo che riazzerava l'offset ogni 20 min NON e' mai stato individuato; i
+candidati restano quelli del file (ri-adozione da session_map con offset
+stantio, timer della agent-status push, ciclo di riconciliazione dei target).
+Se la famiglia si ripresenta, riaprire qui e partire dai candidati. Nota:
+collisione di id con l'altro file task-66 (timestamp UTC, gia' Done).

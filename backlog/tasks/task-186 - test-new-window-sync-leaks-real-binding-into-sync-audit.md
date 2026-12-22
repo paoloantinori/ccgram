@@ -1,7 +1,7 @@
 ---
 id: TASK-186
 title: test_new_window_sync leaks a real thread_router binding into sync audit tests
-status: Open
+status: Done (assorbito in TASK-67)
 assignee: []
 created_date: '2026-10-29 08:05'
 updated_date: '2026-10-29 08:05'
@@ -33,3 +33,8 @@ Either give `test_new_window_sync` a SessionManager/router reset fixture
 (the way `tests/conftest.py::_clear_window_store` clears window state), or
 extend the sync audit test's existing save/restore fixture to also clear
 `thread_bindings`/`chat_thread_bindings` it did not create.
+
+## Chiusura 2026-12-22
+
+Assorbito nella voce igiene test di TASK-67 (che ora porta il dettaglio della
+coppia che fallisce e la fix direction). Nessun lavoro ulteriore qui.

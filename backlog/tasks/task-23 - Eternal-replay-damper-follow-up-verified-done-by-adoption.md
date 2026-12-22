@@ -1,7 +1,7 @@
 ---
 id: TASK-23
 title: Eternal-replay damper follow-up: verified done-by-adoption
-status: Reopened
+status: Done
 assignee: []
 created_date: '2026-09-04 19:30'
 updated_date: '2026-09-04 19:30'
@@ -21,3 +21,10 @@ starved every live topic (second occurrence of the family). Structural
 work moved to TASK-29 (replay cap) + TASK-30 (round-robin fair
 scheduling); the manual advance runbook in project memory remains the
 operational unstick and was validated again.
+
+## Chiusura 2026-12-22
+
+La destinazione strutturale della riapertura e' completata: TASK-29 (replay
+cap) e TASK-30 (round-robin fair scheduling) sono entrambi Done. Il runbook
+manuale in memoria resta l'unstick operativo per le emergenze old-offset.
+Chiuso durante la triage del backlog 2026-12-22 (assessment fable + verifiche zai).

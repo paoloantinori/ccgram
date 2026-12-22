@@ -18,7 +18,7 @@ Status: open (contenitore dei rilievi accettati e rinviati, tutti documentati ne
 
 ## Igiene test pre-esistente (non del merge)
 
-- Ordine manuale topics-prima-di-sync espone leak del router globale in test_window_callbacks (@keep) e test_new_window_sync (@5): l'ordine canonico della batteria non li incontra. Reset del router nei fixture se capita ancora.
+- Ordine manuale topics-prima-di-sync espone leak del router globale in test_window_callbacks (@keep) e test_new_window_sync (@5): l'ordine canonico della batteria non li incontra. Reset del router nei fixture se capita ancora. Dettaglio dall'ex TASK-186 (chiuso qui 2026-12-22): la coppia che fallisce in ordine invertito e' test_topic_name_falls_back_to_cwd, che lascia il binding (user 12345, thread 88) -> "@6" nel router globale, e TestSyncAuditSeparatesLivenessFromAdoption, che lo vede come ghost_binding di "@6"; provato pre-esistente su fork/main pulito (3ea09652). Fix direction dell'ex TASK-186: fixture di reset SessionManager/router in test_new_window_sync, oppure estendere il save/restore del test di audit a thread_bindings/chat_thread_bindings non suoi.
 
 ## Nota dipartite
 

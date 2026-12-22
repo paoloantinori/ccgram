@@ -1,6 +1,6 @@
 # Task 62: verify-backoff backport strip discipline
 
-Status: open (recorded 2026-10-31, from the altitude review of the five-fix backport)
+Status: closed 2026-12-22 (decisione compose: #359 arrivato col merge v4.25, vedi chiusura in coda)
 
 ## Context
 
@@ -35,3 +35,12 @@ dominant loss mode (task-60, extension seam 2026-10-02, seam ordering
 #359 will arrive in a periodic merge. Then decide compose-or-replace: read-layer
 clamp (#359) vs delivery-layer caps (fork). Until then every backport re-derives
 the strip from this file.
+
+## Chiusura 2026-12-22
+
+#359 e' arrivato con l'onda del merge v4.25: i simboli _startup_clamped,
+_replay_allowed e allow_replay sono in transcript_reader.py (20 occorrenze
+verificate con grep). La decisione compose-or-replace si e' quindi risolta in
+COMPOSE: il clamp read-layer di #359 e i cap delivery-layer del fork
+coesistono. La strip list qui sopra e' obsoleta e sopravvive solo come
+documento storico del five-fix backport (2026-10-31).

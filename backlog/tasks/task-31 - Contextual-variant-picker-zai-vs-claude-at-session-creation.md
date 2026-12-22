@@ -1,7 +1,7 @@
 ---
 id: TASK-31
 title: Contextual variant picker (zai vs claude) at session creation
-status: Open
+status: Done
 assignee: []
 created_date: '2026-09-07 11:20'
 updated_date: '2026-09-07 11:20'
@@ -52,3 +52,11 @@ selectable in the existing picker, default unchanged. Additive,
 opt-in, no default change: passes the user's
 "particularly uncontroversial" filter IF the user ever wants to
 open it. NOT opened: standing approval rule.
+
+## Chiusura 2026-12-22
+
+Il provider zai e' primo-classe nel picker dal 2026-09-07 (deploy 4.10.4.dev33,
+battery 7083) e l'override globale CCGRAM_CLAUDE_COMMAND=zai resta il fallback:
+il bisogno originale e' coperto. L'offerta upstream delle varianti
+config-driven resta NON aperta per la regola permanente (mai upstream senza
+accordo esplicito del maintainer).

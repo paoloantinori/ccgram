@@ -1,7 +1,7 @@
 ---
 id: TASK-34
 title: Bound the interactive-path queue.join() that freezes the whole monitor loop
-status: Open
+status: Done (shipped 2026-09-20)
 assignee: []
 created_date: '2026-09-20 09:10'
 updated_date: '2026-09-20 09:10'
@@ -51,3 +51,9 @@ drains 20-62s), and a prompt sent after a timed-out join can flash and
 vanish when the backlog delivers and clears the interactive message. The
 durable fix is structural: per-window join scope or concurrent dispatch.
 Not blocking: bounded beats unbounded, and the flash is cosmetic.
+
+## Chiusura 2026-12-22
+
+Chiuso durante la triage del backlog: il fix e' stato spedito il 2026-09-20
+(review outcome nel file; join bounded con asyncio.wait_for a
+message_routing.py:241). Il residuo accettato in coda e' raccolto in TASK-188.

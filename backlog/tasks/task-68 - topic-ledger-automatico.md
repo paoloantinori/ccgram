@@ -1,6 +1,6 @@
 # Task 68: topic ledger passivo + sweeper orfani (cancellazione automatica totale)
 
-Status: in progress (approvato 2026-12-04; direttiva permanente del maintainer: mai cancellazione manuale di topic in stato stazionario)
+Status: in progress (approvato 2026-12-04; direttiva permanente del maintainer: mai cancellazione manuale di topic in stato stazionario; stato 2026-12-22: codice in tree, restano batteria, gate, deploy strumentato su entrambi i bridge e osservazione post-deploy)
 
 ## Obiettivo
 

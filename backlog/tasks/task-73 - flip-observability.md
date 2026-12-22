@@ -14,7 +14,7 @@ nel journal. Verificato su codice a c50080be e sullo stato live di bird.
 
 Al bootstrap (e/o nel gate orario del topic-check), enumerare i window_id
 bound il cui formato NON appartiene al namespace del backend attivo
-(reconciliation._window_id_is_in_backend_core) e, se non vuoto: un WARNING nel
+(reconciliation._window_id_is_in_backend_namespace, reconciliation.py:42) e, se non vuoto: un WARNING nel
 journal con conto ed esempio, piu' UNA notifica una-tantum per chat (non per
 topic: al flip sono 17-24) che dica cosa fare: quei topic sono muti finche'
 il backend non torna quello giusto o i binding non migrano. Latch per stato

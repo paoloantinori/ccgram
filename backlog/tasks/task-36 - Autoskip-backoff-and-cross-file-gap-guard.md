@@ -1,7 +1,7 @@
 ---
 id: TASK-36
 title: Auto backlog-skip hygiene: per-session backoff and same-file gap guard
-status: Open
+status: Done (shipped 2026-09-20)
 assignee: []
 created_date: '2026-09-20 09:10'
 updated_date: '2026-09-20 09:10'
@@ -53,3 +53,10 @@ manual /skip and _settle_all_sessions_at_eof keep using the stale tracked
 path; adoption machinery should own that rebind. The flat 30s throttle
 after a single transient None delays barrier formation while the source
 keeps being read (the read path has no cap): documented tradeoff.
+
+## Chiusura 2026-12-22
+
+Chiuso durante la triage del backlog: il fix e' stato spedito il 2026-09-20
+(review outcome nel file). I residui accettati (rebind di
+TrackedSession.file_path dopo cambio path; throttle 30s post-None) sono
+raccolti in TASK-188.
