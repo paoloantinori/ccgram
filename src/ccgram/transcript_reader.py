@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
+import time
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 import aiofiles
@@ -442,6 +444,76 @@ def _tail_marker(file_path: Path, offset: int) -> bytes:
     with file_path.open("rb") as transcript:
         transcript.seek(start)
         return transcript.read(offset - start)
+
+
+# How recent a user prompt must be for its pending reply to be owed to the
+# user at first tracking. Aligned with the orphan watch's candidate
+# freshness: beyond this window the conversation predates the binding and
+# the never-replay guarantee wins.
+RECENT_USER_RECORD_WINDOW_S = 900.0
+
+
+def _record_timestamp(record: Any) -> float | None:
+    """Epoch seconds of a transcript record's timestamp, None when absent."""
+    stamp = record.get("timestamp") if isinstance(record, dict) else None
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(stamp).timestamp()
+    except ValueError:
+        return None
+
+
+def _seed_offset_after_last_user_record(
+    file_path: Path, now: float, *, eof: int, cap_bytes: int
+) -> int:
+    """Seed offset for a first tracking: after the last recent user prompt.
+
+    A session that starts producing before the bridge learns about it (hook
+    registration racing the agent's first turn, an orphan relink onto a
+    resumed transcript) would otherwise lose the pending reply to the EOF
+    seed. Seeding after the newest in-window user record delivers that
+    reply; records older than the window keep the never-replay guarantee,
+    and a transcript with no recent user record degrades to EOF. Only the
+    final ``cap_bytes`` are scanned and delivered (the line straddling the
+    cap floor is skipped; complete lines only), bounding both the read and
+    the replayed tail exactly like the startup replay cap bounds restarts.
+    Any I/O failure falls back to ``eof``, never to 0: a seed at zero
+    would replay the whole transcript.
+    """
+    if eof <= 0:
+        return max(eof, 0)
+    floor = max(0, eof - cap_bytes)
+    seed = eof
+    offset = floor
+    try:
+        with file_path.open("rb") as transcript:
+            if floor > 0:
+                transcript.seek(floor)
+                # A partial first line: dropped from the record scan, so the
+                # offset accounting starts on a real boundary.
+                offset += len(transcript.readline())
+            for raw_line in transcript:
+                line_len = len(raw_line)
+                # The substring is only a cheap prefilter: the parsed type
+                # decides, so a tool result quoting these bytes cannot push
+                # the seed past real content.
+                if b'"type":"user"' in raw_line or b'"type": "user"' in raw_line:
+                    try:
+                        record = json.loads(raw_line)
+                    except json.JSONDecodeError, UnicodeDecodeError:
+                        record = None
+                    if isinstance(record, dict) and record.get("type") == "user":
+                        stamp = _record_timestamp(record)
+                        if (
+                            stamp is not None
+                            and 0 <= now - stamp <= RECENT_USER_RECORD_WINDOW_S
+                        ):
+                            seed = offset + line_len
+                offset += line_len
+    except OSError:
+        return eof
+    return max(seed, floor)
 
 
 def _resolve_provider_for_file(window_id: str, file_path: Path) -> Any:
@@ -1160,7 +1232,16 @@ class TranscriptReader:
             file_size, current_mtime = st.st_size, st.st_mtime
         except OSError:
             file_size, current_mtime, st = 0, 0.0, None
-        initial_offset = file_size
+        if st is not None:
+            initial_offset = await asyncio.to_thread(
+                _seed_offset_after_last_user_record,
+                file_path,
+                time.time(),
+                eof=file_size,
+                cap_bytes=config.startup_replay_max_bytes,
+            )
+        else:
+            initial_offset = file_size
         tracked = TrackedSession(
             session_id=session_id,
             file_path=str(file_path),

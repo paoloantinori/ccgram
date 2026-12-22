@@ -15,11 +15,13 @@ cwd-derived project directory under the Claude projects root (hookless
 providers own their re-registration path in transcript discovery), plus a
 remembered-session fallback searched by uuid across the whole projects
 root. When exactly one fresh, unclaimed candidate exists the watch relinks
-the entry to it, seeds the monitor offset at EOF (never replay), and posts
-ONE notice in the topic through the direct interactive path, never the
-delivery queue. Ambiguous or transcript-less orphans get the notice
-without the relink. Idempotent by construction: a tick that finds the
-entry present and matching does nothing.
+the entry to it, seeds the monitor offset after the transcript's last
+recent user prompt (delivering the reply the user may be waiting on,
+never replaying older output), and posts ONE notice in the topic through
+the direct interactive path, never the delivery queue. Ambiguous or
+transcript-less orphans get the notice without the relink. Idempotent by
+construction: a tick that finds the entry present and matching does
+nothing.
 """
 
 import asyncio
@@ -46,6 +48,7 @@ from ...session_map import (
 from ...session_monitor import get_active_monitor
 from ...session_query import iter_bound_topics
 from ...telegram_client import TelegramClient
+from ...transcript_reader import RECENT_USER_RECORD_WINDOW_S
 from ...window_state_ports import identity_state
 from ..messaging_pipeline.message_sender import safe_send
 
@@ -55,8 +58,10 @@ logger = structlog.get_logger()
 # written (or was written this recently). Historical sessions pile up in
 # the same project directory and must never compete with the current one;
 # a live-but-idle agent writes nothing, so an orphan that stays quiet stays
-# notice-only until its agent produces output again.
-ORPHAN_CANDIDATE_FRESH_S = 900.0
+# notice-only until its agent produces output again. The window is shared
+# with the first-tracking seed rule: a candidate this fresh may owe the
+# user its newest reply, and one constant keeps both judgements aligned.
+ORPHAN_CANDIDATE_FRESH_S = RECENT_USER_RECORD_WINDOW_S
 
 RELINKED_TEXT = (
     "🔁 Session relink: topic {topic} lost its session-map entry"
@@ -400,9 +405,10 @@ async def _relink_binding(window_id: str, candidate: Candidate, cwd: str) -> boo
     monitor = get_active_monitor()
     if monitor is not None:
         # Seeding through the monitor's own start path initializes the
-        # reader's companion caches; with no monitor running, its first
-        # sight of the session seeds EOF by itself.
-        await monitor.seed_session_offset_at_eof(
+        # reader's companion caches and applies the first-tracking seed
+        # rule (after the last recent user prompt, capped); with no monitor
+        # running, its first sight of the session applies the same rule.
+        await monitor.seed_session_offset_for_tracking(
             candidate.session_id, candidate.transcript_path, window_id, provider_name
         )
     logger.warning(

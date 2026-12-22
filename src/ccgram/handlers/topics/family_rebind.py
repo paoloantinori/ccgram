@@ -198,19 +198,21 @@ def _family_binding(
     )
 
 
-async def _seed_monitor_at_eof(
+async def _seed_monitor_for_tracking(
     monitor: SessionMonitor,
     session_id: str,
     transcript_path: str,
     window_id: str,
     provider_name: str,
 ) -> int | None:
-    """Seed the monitor at EOF; return the byte offset the topic skips.
+    """Seed the monitor before the bind; return the byte offset to skip.
 
-    Seeding before the bind closes the replay window: binding first would
+    Seeding before the bind bounds the replay window: binding first would
     let the next poll deliver the whole pre-rebind backlog into the topic.
+    The seed follows the first-tracking rule (after the last recent user
+    prompt, capped), so at most the capped pending tail can ever flow.
     """
-    await monitor.seed_session_offset_at_eof(
+    await monitor.seed_session_offset_for_tracking(
         session_id, transcript_path, window_id, provider_name
     )
     seeded = monitor.state.get_session(session_id)
@@ -355,7 +357,7 @@ async def maybe_rebind_family_topic(
         transcript_path = _entry_str(new_entry, "transcript_path")
         monitor = get_active_monitor()
         skipped_bytes = (
-            await _seed_monitor_at_eof(
+            await _seed_monitor_for_tracking(
                 monitor, session_id, transcript_path, event.window_id, new_provider
             )
             if monitor is not None and session_id and transcript_path

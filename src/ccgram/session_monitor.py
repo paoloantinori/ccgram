@@ -221,19 +221,22 @@ class SessionMonitor:
         """Get monotonic timestamp of last transcript activity for a session."""
         return self._idle_tracker.get_last_activity(session_id)
 
-    async def seed_session_offset_at_eof(
+    async def seed_session_offset_for_tracking(
         self,
         session_id: str,
         transcript_path: str,
         window_id: str,
         provider_name: str,
     ) -> None:
-        """Register a session with its durable offset at EOF, never replaying.
+        """Register a session the monitor has never tracked, bounded.
 
-        The orphan watch relinks a binding to a session the monitor has
-        never tracked. Seeding through the reader's own start path keeps
-        the companion caches (mtime, generation, prefix digest) coherent
-        instead of writing a bare TrackedSession from outside.
+        The seed follows the first-tracking rule: after the transcript's
+        last recent user prompt (the reply the user may still be owed),
+        capped by the startup replay bound, EOF when no recent prompt
+        exists. Never replays older output. Seeding through the reader's
+        own start path keeps the companion caches (mtime, generation,
+        prefix digest) coherent instead of writing a bare TrackedSession
+        from outside.
         """
         provider = get_provider_for_window(window_id, provider_name=provider_name)
         await self._transcript_reader._start_tracking_session(

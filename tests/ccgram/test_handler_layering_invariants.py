@@ -101,7 +101,7 @@ _SINGLETON_ALLOWLIST = frozenset(
         "polling/polling_state.py",
         # orphan_watch rewrites a session_map entry (synthetic relink write,
         # same as transcript_discovery) and reads the topic's display name;
-        # monitor seeding goes through SessionMonitor.seed_session_offset_at_eof.
+        # monitor seeding goes through SessionMonitor.seed_session_offset_for_tracking.
         "polling/orphan_watch.py",
         "polling/window_tick/apply.py",
         "recovery/history.py",
@@ -139,7 +139,7 @@ _SINGLETON_ALLOWLIST = frozenset(
         # (thread_router.bind_thread, same write as topic_orchestration) and
         # reads the old binding's display name; its two router READS go
         # through session_query. Monitor seeding goes through
-        # SessionMonitor.seed_session_offset_at_eof.
+        # SessionMonitor.seed_session_offset_for_tracking.
         "topics/family_rebind.py",
         # typed_topic reads the user's MRU projects and owns the launch, the
         # same direct-singleton pattern as window_launch_service.
