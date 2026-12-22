@@ -57,6 +57,43 @@ corpo ~868). Alla ricorrelazione con `since` impostato chiama
 intero da offset 0. Il tetto al lookback = limitare l'offset di partenza
 (o la finestra) di quella scansione.
 
+## Baseline dai log passati (2026-12-22 sera, pre-reboot)
+
+Finestra Starting -> prima consegna "telegram send ok" nel log datato del
+bridge principale del Mac (UTC; misura proxy: include anche il tempo in cui
+non c'e' niente da consegnare, quindi e' un limite SUPERIORE della sola
+scansione):
+
+| restart (UTC) | delta |
+|---|---|
+| 2026-12-11 14:21 | 110 s |
+| 2026-12-14 05:37 | 87 s |
+| 2026-12-15 21:14 | 461 s |
+| 2026-12-16 10:24 | 6596 s (~110 min) |
+| 2026-12-16 12:11 | 201 s |
+| 2026-12-22 11:26 | 11755 s (~3h16) |
+| 2026-12-22 14:16 | 1538 s (~26 min; il restart pre-Interactive dell'incidente) |
+| 2026-12-22 15:03 | 41 s (unico restart post-Interactive, 16:03 CET) |
+
+Distribuzione fortemente bimodale: tipico sotto i ~500 s, ma code multi-ora
+riprovate due volte in sei giorni + quella dell'incidente. I 41 s
+post-Interactive NON chiudono la questione: un restart a caldo con watermark
+caldi dice poco di una scansione fredda post-reboot. La misura controllata
+del reboot (punto 1) resta l'arbitro.
+
+Nota di coerenza: l'handoff del 2026-12-22 citava "avvio 6 s" post-Interactive;
+la misura odierna sul log del bridge principale dà 41 s alla prima consegna.
+Il "6 s" era un marker diverso (probabilmente l'avvio del pilota). Vale 41 s.
+
+## Confronto upstream (2026-12-22 sera)
+
+Il difetto ESISTE in alexei-led/ccgram HEAD: upstream/main porta
+`_correlate_unindexed` con la stessa `source.scan(0, source.consumed,
+newest_first=True)` a `src/ccgram/session_protocol/service.py:858` (verificato
+con git grep sul remote aggiornato). Se il tetto al lookback si implementera',
+il contributo upstream e' possibile e segue la regola permanente: issue prima
+di ogni PR, mai feature del fork, accordo esplicito del maintainer per aprire.
+
 ## Checklist
 
 1. La misurazione post-reboot di TASK-77 decide la severita': finestra
