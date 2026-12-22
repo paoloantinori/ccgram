@@ -58,3 +58,40 @@ si allarga o il problema si apre come task.
   (avvio 27+ min -> 6 s, PRI 4 -> 37; staging gia' Interactive).
 - Se il reboot avviene oltre le 11:10 del 23/12, la finestra si intende
   estesa al momento del reboot (criterio > orologio).
+
+## Esito uso reale (2026-12-22 sera, sessione 1 su 2-3)
+
+Eseguita da ccg-hc-zai via userbot Telethon per delega del maintainer. Il
+flusso meccanico funziona MA ha trovato un difetto reale di consegna.
+
+Sequenza: topic "uso reale 1" (141) -> directory browser -> provider claude
+-> mode yolo -> finestra hc t5 creata su /Users/pantinor (20:35 UTC). Tre
+attriti trovati:
+
+1. QUARANTENA ANTICIPATA: al primo avvio il verify del foreground non vede
+   claude entro 30s ("Bypass permissions prompt not detected") e il topic
+   viene messo in quarantena, mentre claude era semplicemente lento a
+   partire. Il termine della corsa e' il dialogo "Trust this folder?" che
+   blocca claude in status blocked.
+2. RECUPERO FUNZIONA: dal telegram "try again" fa il relink automatico
+   (sessione 47d2e52b, hookless hc:t5) e mostra la vista del terminale
+   bloccato. Il dialogo trust va risposto a mano (hc keys, o dal terminale);
+   dopo, claude e' idle al prompt.
+3. DIFETTO DI CONSEGNA (il piu' grave): il prompt ripetuto arriva, claude
+   risponde correttamente NEL TERMINALE ("Si, ci sono. Ciao Paolo..."),
+   il ponte consegna la riga di stato "Churned for 24s - done" ma il testo
+   della risposta NON arriva mai a Telegram, senza alcun errore nel log del
+   pilota (ultimo send ok thread 141 alle 20:37:17 UTC, poi nulla). Il
+   prompt pendente pre-sessione ("ciao, apro una sessione") e' andato perso
+   nella quarantena. Sospetto: il seed dell'offset alla relink della
+   sessione hookless (il relink dice "earlier output is not replayed" ma la
+   risposta e' POSTERIORE al relink).
+
+Evidenze: log pilota Mac ccgram-hc.log 20:34-20:37 UTC; hc read t5;
+messaggi thread 141 letti via userbot. Il mio click provider duplicato ha
+inoltre beccato la race guard del provisioning (traceback atteso e
+correttamente rifiutato: funzionamento corretto).
+
+Prossimo passo: la sessione 1 resta aperta e viva (t5) per la prova d'uso
+dal telefono del maintainer; aprire le sessioni 2-3 ora riprodurrebbe lo
+stesso gap: prima diagnosticare il punto 3, poi riprendere il conteggio.
