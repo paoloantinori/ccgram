@@ -95,3 +95,24 @@ correttamente rifiutato: funzionamento corretto).
 Prossimo passo: la sessione 1 resta aperta e viva (t5) per la prova d'uso
 dal telefono del maintainer; aprire le sessioni 2-3 ora riprodurrebbe lo
 stesso gap: prima diagnosticare il punto 3, poi riprendere il conteggio.
+
+## Sessione 2 (2026-12-22 notte, post-fix) e stato del criterio 1
+
+Fix del gap di consegna deployato su entrambi i bridge Mac (dev247,
+2f5995e0): seed di prima-registrazione dopo l'ultimo prompt utente
+recente, limitato dal cap di replay, mai a zero su errore I/O. Verifica
+end-to-end dopo cura manuale dell'attribuzione: prompt, thinking e
+risposta consegnati nel topic giusto. Sessioni usate davvero: 2 di 2-3.
+
+Due nuovi rilievi dalla sessione 2, file in TASK-190:
+- l'orphan watch ha rubato il transcript fresco di t6 per la finestra t5
+  (entry stale, candidato fresco, nessun claim della giovane t6):
+  cross-delivery osservata e curata a mano; serve corroborazione per
+  testo consegnato (design in TASK-190);
+- risposta duplicata per un turno (seed + vivo sovrapposti) e un retry
+  perso nella rampa di restart del long-poll.
+
+Il dialogo "Trust this folder?" di Claude Code resta da rispondere a mano
+alla prima sessione per cwd (hc keys down enter, o dal terminale): e'
+l'attrito che innesca la quarantena; con il seed fix la risposta non si
+perde piu', arriva dopo il tick di ricollegamento (max ~60-90s).
