@@ -278,8 +278,19 @@ async def _handle_worktree_name_reply(
     return True
 
 
-def _browser_start_path() -> str:
-    """Directory-browser root: the first configured projects root."""
+def _browser_start_path(user_id: int | None = None) -> str:
+    """Directory-browser root, preselecting the user's last used project.
+
+    TASK-191: the menu must open one tap away from the usual choice; the
+    first configured projects root remains the fallback.
+    """
+    if user_id is not None:
+        # Lazy: the preferences proxy is wired by SessionManager.
+        from ...user_preferences import user_preferences
+
+        last_used = user_preferences.get_last_used_dir(user_id)
+        if last_used is not None:
+            return last_used
     roots = config.projects_roots
     return str(roots[0] if roots else Path.cwd())
 
@@ -348,14 +359,16 @@ async def _handle_unbound_topic(
             await safe_reply(message, PENDING_DELIVERY_NOTICE)
         return True
 
-    # Nothing parsed — fall back to the directory browser (still one screen
-    # per level, but rooted at the projects root and limited to git checkouts).
+    # Fall back to the directory browser: one screen per level, opening at
+    # the user's last used project (TASK-191 preselection) with the projects
+    # root as the no-MRU fallback. Reached by unparseable lines and by bare
+    # instructions that declined the typed fast path.
     logger.info(
         "Unbound topic: showing directory browser (user=%d, thread=%d)",
         user_id,
         thread_id,
     )
-    start_path = _browser_start_path()
+    start_path = _browser_start_path(user_id)
     msg_text, keyboard, subdirs = build_directory_browser(start_path, user_id=user_id)
     if user_data is not None:
         user_data[STATE_KEY] = STATE_BROWSING_DIRECTORY
@@ -497,7 +510,7 @@ async def _handle_dead_window(
             cleanup_eligible=True,
         )
         lifecycle_strategy.clear_dead_notification(user_id, thread_id)
-        start_path = _browser_start_path()
+        start_path = _browser_start_path(user_id)
         msg_text, keyboard, subdirs = build_directory_browser(
             start_path, user_id=user_id
         )

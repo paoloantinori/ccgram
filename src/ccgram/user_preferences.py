@@ -86,6 +86,21 @@ class UserPreferences:
         """Get MRU directories for a user."""
         return list(self.user_dir_favorites.get(user_id, {}).get("mru", []))
 
+    def get_last_used_dir(self, user_id: int) -> str | None:
+        """The newest MRU entry that still exists, newest-first walk.
+
+        The one primitive both mru consumers want: the typed plan's implied
+        project and the directory browser's preselection (TASK-191) are the
+        same question about the same list.
+        """
+        for entry in self.get_user_mru(user_id):
+            try:
+                if Path(entry).is_dir():
+                    return entry
+            except OSError:
+                continue
+        return None
+
     def update_user_mru(self, user_id: int, path: str) -> None:
         """Insert path at front of MRU list, dedupe, cap at 5."""
         resolved = str(Path(path).resolve())

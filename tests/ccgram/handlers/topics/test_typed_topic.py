@@ -164,6 +164,34 @@ class TestStartFromText:
         assert handled is False
         assert launched == []
 
+    async def test_branch_only_line_keeps_the_fast_path(self, project: Path) -> None:
+        """A typed @branch must launch on it, not land in the branch-less menu.
+
+        Pins the guard's third condition: dropping it once rerouted these
+        lines into the browser, losing the branch and forwarding the raw
+        line as an instruction.
+        """
+        handled, launched, _message_ = await _start("@feat-x do it", mru=[str(project)])
+
+        assert handled is True
+        assert len(launched) == 1
+        assert launched[0].branch == "feat-x"
+
+    async def test_bare_instruction_with_mru_falls_through_to_the_browser(
+        self, project: Path
+    ) -> None:
+        """TASK-191: nothing typed must not ride the defaults silently.
+
+        The maintainer typed "ciao" and got an unasked-for session in the
+        remembered folder; the menu-with-preselection choice makes this
+        case the browser's, keeping the one-message fast path for anything
+        explicitly typed.
+        """
+        handled, launched, _message_ = await _start("ciao", mru=[str(project)])
+
+        assert handled is False
+        assert launched == []
+
 
 class TestAgentBlocked:
     def test_unknown_agent(self) -> None:

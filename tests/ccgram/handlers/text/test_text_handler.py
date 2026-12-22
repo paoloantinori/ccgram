@@ -6,6 +6,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 
 from ccgram.handlers.text.text_handler import (
+    _browser_start_path,
     PENDING_DELIVERY_NOTICE,
     _bash_capture_tasks,
     _capture_bash_output,
@@ -1219,3 +1220,30 @@ class TestUnknownAgentStateDoesNotClearTheMarker:
         assert not lifecycle_strategy.is_dead_notified(100, 42, "@0")
         mock_router.unbind_thread.assert_not_called()
         mock_sync_provider.assert_awaited_once()
+
+
+class TestBrowserStartPath:
+    """TASK-191: the menu opens at the user's last used project."""
+
+    def test_preselects_the_last_existing_mru_entry(self, tmp_path, monkeypatch):
+        from ccgram import user_preferences as prefs_module
+
+        gone = tmp_path / "gone"
+        kept = tmp_path / "kept"
+        kept.mkdir()
+        monkeypatch.setattr(
+            prefs_module.user_preferences,
+            "get_user_mru",
+            lambda _user_id: [str(gone), str(kept)],
+        )
+        assert _browser_start_path(7) == str(kept)
+
+    def test_falls_back_to_the_first_projects_root(self, tmp_path, monkeypatch):
+        from ccgram import user_preferences as prefs_module
+        from ccgram.config import config
+
+        monkeypatch.setattr(
+            prefs_module.user_preferences, "get_user_mru", lambda _user_id: []
+        )
+        monkeypatch.setattr(config, "projects_roots", [tmp_path], raising=False)
+        assert _browser_start_path(7) == str(tmp_path)

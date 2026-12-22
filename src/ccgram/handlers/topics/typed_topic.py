@@ -9,6 +9,10 @@ Nothing here holds state between messages. A plan that cannot be resolved is
 answered with one short reply naming what is missing or ambiguous, and the
 operator retypes with a fuller name. There is no pending draft, no keyboard
 and therefore no stale-button, cross-topic or reset lifecycle to get wrong.
+
+TASK-191: a line with nothing typed beyond the instruction itself (no agent,
+no project, no branch) no longer launches on the remembered defaults; it
+falls back to the caller's menu so the operator always chooses the target.
 """
 
 from __future__ import annotations
@@ -49,22 +53,15 @@ class PlanError(RuntimeError):
     """A plan that parsed but cannot be launched (bad worktree, bad agent)."""
 
 
-def _mru_projects(user_id: int) -> list[Path]:
-    """Projects this user used recently, newest first, existing only."""
-    projects: list[Path] = []
-    for entry in user_preferences.get_user_mru(user_id):
-        try:
-            path = Path(entry)
-            if path.is_dir():
-                projects.append(path.resolve())
-        except OSError:
-            continue
-    return projects
-
-
 def _last_project(user_id: int) -> Path | None:
-    projects = _mru_projects(user_id)
-    return projects[0] if projects else None
+    """The user's newest MRU project that still exists (preselection twin)."""
+    last_used = user_preferences.get_last_used_dir(user_id)
+    if last_used is None:
+        return None
+    try:
+        return Path(last_used).resolve()
+    except OSError:
+        return None
 
 
 def _agent_blocked(agent: str) -> str:
@@ -247,6 +244,10 @@ async def start_from_text(
     Stateless on purpose: nothing is stored between messages, so there is no
     pending draft for a later callback, a /start reset or another topic's
     flow to trip over.
+
+    TASK-191 exception: a bare instruction with nothing typed falls back to
+    the caller's picker/browser flow (menu with preselection) instead of
+    riding the defaults into the last project.
     """
     last = _last_project(user_id)
     parsed = parse_topic_plan(
@@ -269,6 +270,18 @@ async def start_from_text(
             return True
 
     if parsed.plan is not None:
+        # TASK-191: a bare instruction (no agent, project, or branch typed)
+        # must not silently ride the defaults into the last project. The
+        # operator chose menu-with-preselection for that case: return False
+        # so the caller runs the picker/browser flow, which stores this line
+        # as pending text and forwards it once a target is chosen. Anything
+        # explicitly typed keeps the one-message fast path.
+        if (
+            not parsed.project_typed
+            and not parsed.agent_typed
+            and parsed.plan.branch is None
+        ):
+            return False
         await launch_plan(
             parsed.plan,
             user_id=user_id,

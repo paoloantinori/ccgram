@@ -54,3 +54,20 @@ far riconoscere al verify i dialoghi noti e rispondere a bottoni
   del Gap B nella home: decisione di fiducia del maintainer, non fix.
 - Il verdetto della finestra pilota resta rosso sul criterio 1 finche'
   A e B non sono risolti o accettati consapevolmente dal maintainer.
+
+## Implementazione Gap A (2026-12-22 notte)
+
+Done: istruzione nuda (nessun agente/progetto/branch digitato) ricade nel
+menu con preselezione mru; qualsiasi slot digitato mantiene il fast path a
+un messaggio. Primitiva unica get_last_used_dir nelle preferenze, usata
+dal browser e dal piano digitato. Anche il "New Session" del picker ora
+preseleziona invece della cwd del demone.
+
+Confine deciso e registrato: "codex fix it" (solo agente digitato,
+progetto implicito dall'mru) resta fast path: e' l'invocazione esplicita
+del piano digitato, la convenienza per cui e' nato. Se in uso reale
+sorprende anche questa forma, il confine si sposta con lo stesso cambio
+(togliere agent_typed dalla guardia in typed_topic.start_from_text).
+
+Gap B (tasti in quarantena + bottoni per dialoghi noti, scelta "entrambe")
+resta da implementare.

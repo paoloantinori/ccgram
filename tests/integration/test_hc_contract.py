@@ -129,7 +129,9 @@ async def _read_until(
             if needle in result.text:
                 return result.text
         await asyncio.sleep(0.5)
-    raise AssertionError(f"{needle!r} never appeared in the terminal; got: {last[-400:]!r}")
+    raise AssertionError(
+        f"{needle!r} never appeared in the terminal; got: {last[-400:]!r}"
+    )
 
 
 async def test_live_addresses_match_the_local_grammar(hc: HcManager) -> None:
@@ -166,14 +168,18 @@ async def test_send_keys_read_kill_lifecycle(hc: HcManager, probe_terminal) -> N
     from ccgram.multiplexer.jsonrpc_socket import request as rpc
 
     keys = await rpc(
-        socket_path(hc), "terminal.keys", {"terminal": address, "keys": ["enter"]},
+        socket_path(hc),
+        "terminal.keys",
+        {"terminal": address, "keys": ["enter"]},
         timeout=10.0,
     )
     assert isinstance(keys.get("result"), dict)
 
     assert await hc.kill_window(address) is True
     assert await hc.window_exists(address) is False
-    removed = await rpc(socket_path(hc), "terminal.rm", {"terminal": address}, timeout=10.0)
+    removed = await rpc(
+        socket_path(hc), "terminal.rm", {"terminal": address}, timeout=10.0
+    )
     assert isinstance(removed.get("result"), dict)
     assert await hc.window_exists(address) is False
 

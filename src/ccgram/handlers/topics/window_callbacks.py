@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 import structlog
-from pathlib import Path
 
 from telegram import CallbackQuery, Chat, Update
 from telegram.error import TelegramError
@@ -489,7 +488,12 @@ async def _handle_new(
         await query.answer("Stale picker (topic mismatch)", show_alert=True)
         return
     clear_window_picker_state(context.user_data)
-    start_path = str(Path.cwd())
+    # TASK-191 alignment: same preselection as the unbound-topic browser,
+    # never the daemon's cwd (an unintended Select would confirm it).
+    # Lazy: text_handler imports the topics package; module load would cycle.
+    from ..text.text_handler import _browser_start_path
+
+    start_path = _browser_start_path(user_id)
     msg_text, keyboard, subdirs = build_directory_browser(start_path, user_id=user_id)
     if context.user_data is not None:
         context.user_data[STATE_KEY] = STATE_BROWSING_DIRECTORY
