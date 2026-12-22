@@ -932,6 +932,65 @@ class TestDeadWindowNeedsAConfirmedRead:
         assert "Could not reach" in mock_reply.await_args[0][1]
 
 
+class TestForeignNamespaceBindingGetsAStableMessage:
+    """TASK-73 item 2: a post-flip binding is permanent, not an outage.
+
+    The id provably belongs to another backend's namespace: retrying
+    cannot fix it, so the reply must say what to do instead of inviting
+    another send, and must name the backend the bridge now runs.
+    """
+
+    async def test_foreign_id_message_names_backend_and_migration(self) -> None:
+        message = AsyncMock()
+        with (
+            patch(f"{_TH}.is_foreign_window_id", return_value=True),
+            patch(f"{_TH}.backend_display_name", return_value="hc"),
+            patch(f"{_TH}.window_query") as mock_query,
+            patch(f"{_TH}.safe_reply", new_callable=AsyncMock) as mock_reply,
+        ):
+            mock_query.is_legacy_herdr.return_value = False
+
+            result = await _handle_dead_window(
+                "herdr-session-v1-aaa",
+                100,
+                42,
+                "hi",
+                {},
+                message,
+                adapter=_TEST_ADAPTER,
+            )
+
+        assert result is True
+        text = mock_reply.await_args[0][1]
+        assert "hc" in text
+        assert "mute" in text
+        assert "/unbind" in text
+        assert "Send that again" not in text
+
+    async def test_in_namespace_id_keeps_the_transient_outage_text(self) -> None:
+        # The sibling case: same shape, but the id belongs to the active
+        # backend's namespace, so the outage wording must survive.
+        message = AsyncMock()
+        with (
+            patch(f"{_TH}.is_foreign_window_id", return_value=False),
+            patch(f"{_TH}.tmux_manager") as mock_tm,
+            patch(f"{_TH}.window_query") as mock_query,
+            patch(f"{_TH}.thread_router") as mock_router,
+            patch(f"{_TH}.safe_reply", new_callable=AsyncMock) as mock_reply,
+        ):
+            mock_tm.list_windows_for_reconciliation = AsyncMock(return_value=None)
+            mock_query.is_legacy_herdr.return_value = False
+            mock_query.view_window.return_value = MagicMock(cwd="/nonexistent")
+
+            result = await _handle_dead_window(
+                "@0", 100, 42, "hi", {}, message, adapter=_TEST_ADAPTER
+            )
+
+        assert result is True
+        mock_router.unbind_thread.assert_not_called()
+        assert "Could not reach" in mock_reply.await_args[0][1]
+
+
 class TestStaleDeadMarkerDoesNotOutliveTheWindow:
     """The dead marker is sticky, so a live window must be able to clear it.
 

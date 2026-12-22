@@ -1,6 +1,6 @@
 # Task 72: recinto identita' hc (core.id) + gate pre-cutover
 
-Status: F3 IMPLEMENTATO e unito su fork/main (88d527fe, 06928455, c50080be; 2026-12-11). Review: /simplify, code-review high, verdetto zai APPROVE-WITH-FINDINGS (unico finding: residuo CCGRAM_DIR dell'hook, documentato in architecture.md). Il task resta APERTO per il gate pre-cutover qui sotto: punto 2 fatto, punti 4 e 5 fatti lato host da local_ai (draft_wait = 0 su entrambi; hc.service persistente su bird; Mac in staging, attende i due sudo del maintainer; doc in local_ai/docs/HC_CORE_SERVICE.md), punti 1 e 3 da eseguire. Forma finale del recinto, diversa dal fix economico descritto sotto: nessuna cache, ogni chiamata diversa da hello e' preceduta da un hello confrontato col pin ~/.ccgram/hc_core_pin.json; il pin lo creano solo mutazioni e stream eventi (status e doctor non pinnano); l'hook salta la scrittura se il core differisce dal pin. Aggiunte al gate emerse il 2026-12-11: (6) verificare cosa succede ai binding herdr esistenti quando il bridge parte su hc, prima del cutover e ai fini del rollback; (7) sul Mac il socket vive nella state dir, serve CCGRAM_HC_SOCKET=/Users/pantinor/.local/state/herdr-core/default/default.sock nel .env del bridge.
+Status: F3 IMPLEMENTATO e unito su fork/main (88d527fe, 06928455, c50080be; 2026-12-11). Review: /simplify, code-review high, verdetto zai APPROVE-WITH-FINDINGS (unico finding: residuo CCGRAM_DIR dell'hook, documentato in architecture.md). Il task resta APERTO per il gate pre-cutover qui sotto: punto 2 fatto, punti 4 e 5 fatti lato host da local_ai (draft_wait = 0 su entrambi; hc.service persistente su bird; Mac in staging, attende i due sudo del maintainer; doc in local_ai/docs/HC_CORE_SERVICE.md), punti 1 e 3 da eseguire, punto 6 FATTO 2026-12-22 (vedi "Esito punto 6" in coda). Forma finale del recinto, diversa dal fix economico descritto sotto: nessuna cache, ogni chiamata diversa da hello e' preceduta da un hello confrontato col pin ~/.ccgram/hc_core_pin.json; il pin lo creano solo mutazioni e stream eventi (status e doctor non pinnano); l'hook salta la scrittura se il core differisce dal pin. Aggiunte al gate emerse il 2026-12-11: (6) verificare cosa succede ai binding herdr esistenti quando il bridge parte su hc, prima del cutover e ai fini del rollback; (7) sul Mac il socket vive nella state dir, serve CCGRAM_HC_SOCKET=/Users/pantinor/.local/state/herdr-core/default/default.sock nel .env del bridge.
 
 ## F3: recinto sul core
 
@@ -45,3 +45,37 @@ antenato del processo hook; altrimenti scende la lista. Non implementare ora.
 
 Batteria completa + suite live -m hc; test del recinto (mismatch core.id ->
 listing None + send rifiutato, fail closed); riga doctor; osservazione post-cutover.
+
+## Esito punto 6 (2026-12-22, con TASK-73)
+
+I binding herdr esistenti quando il bridge parte su hc restano MUTI, mai
+morti: window_snapshot risponde (False, None) e window_presence None per
+un id fuori dal namespace del backend attivo, quindi nessun percorso di
+cleanup, dead-window o sync li slega o cancella (il guard
+_window_id_is_in_backend_namespace non trasforma mai l'id straniero in
+prova di assenza). Simmetrico per il rollback: binding hc sotto herdr si
+comportano identico. Pinnato da tests/ccgram/test_reconciliation_namespace.py
+(entrambe le direzioni del flip + la matrice di is_foreign_window_id).
+L'osservabilita' della condizione (warning + notifica una-tantum per chat +
+messaggio outbound stabile) e' TASK-73. Nota operativa di contesto: il
+verdetto silenzioso vale per il pilota parallelo perche' i suoi binding
+nascono coerenti col backend hc dal primo avvio.
+
+## Gap di flip emersi dall'assessment 2026-12-22 (da chiudere prima del cutover)
+
+- (8) Pilota e produzione NON possono condividere il core hc al flip: gli
+  hook scriverebbero nella session map del pilota via CCGRAM_DIR. Serve
+  cambiare l'env del demone e riavviare il core, passo assente da ogni gate
+  (verificato: task-72 cita CCGRAM_DIR solo come residuo del recinto, il 73
+  mai). Da pianificare come passo esplicito del cutover.
+- (9) Deriva documentale: TASK-74 descrive ancora il pilota su bird a
+  settimana intera, la realta' e' Mac 24h con bird disabilitato; il verdetto
+  del 77 copre il percorso launchd del Mac, non il systemd di bird.
+- (10) Il gate 1 (gamba restart) e' scritto contro 0.1.22 mentre il core e'
+  0.1.23; il reboot del Mac lo osserva ma non lo sostituisce.
+- (11) Il gate 3: una send scaduta non viene riconsegnata; sotto carico come
+  il 22/12 (load 46-70) e' input utente perso in silenzio: la misura va
+  fatta anche a macchina carica, non solo a riposo.
+- (12) Al flip i 17-24 topic restano muti ma non cancellati; il rischio
+  autodelete nasce solo se qualcuno li slega a mano (orphan sweeper, TTL 14
+  giorni). Non slegare a mano.

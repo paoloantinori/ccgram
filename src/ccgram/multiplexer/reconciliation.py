@@ -39,6 +39,30 @@ class _TargetedPresenceProbe(Protocol):
         """True, False, or None when the backend could not answer."""
 
 
+def _declared_capabilities(backend: object) -> object:
+    """Capabilities via type descriptor or instance dict, ``_MISSING`` if absent.
+
+    ``getattr_static`` reads the type without running a proxy's ``__getattr__``:
+    a facade that forwards everything would otherwise claim any attribute
+    asked for, and route a real backend through a probe it does not have.
+    """
+    descriptor = inspect.getattr_static(type(backend), "capabilities", _MISSING)
+    if descriptor is _MISSING:
+        try:
+            return vars(backend).get("capabilities", _MISSING)
+        except TypeError:
+            return _MISSING
+    return getattr(backend, "capabilities", None)
+
+
+def _backend_window_id_validator(backend: object) -> Callable[[str], bool] | None:
+    """The id validator the backend's capability name maps to, if any."""
+    name = getattr(_declared_capabilities(backend), "name", None)
+    if isinstance(name, str):
+        return _BACKEND_WINDOW_ID_VALIDATORS.get(name)
+    return None
+
+
 def _window_id_is_in_backend_namespace(backend: object, window_id: str) -> bool | None:
     """Return True only when a production backend recognizes *window_id*.
 
@@ -47,23 +71,38 @@ def _window_id_is_in_backend_namespace(backend: object, window_id: str) -> bool 
     ID scheme, so it is unknown and must never become proof of absence. Older
     seam fakes without a capability declaration keep their listing semantics.
     """
-    descriptor = inspect.getattr_static(type(backend), "capabilities", _MISSING)
-    if descriptor is _MISSING:
-        try:
-            capabilities = vars(backend).get("capabilities", _MISSING)
-        except TypeError:
-            capabilities = _MISSING
-        if capabilities is _MISSING:
-            return True
-    else:
-        capabilities = getattr(backend, "capabilities", None)
-    name = getattr(capabilities, "name", None)
-    validator = (
-        _BACKEND_WINDOW_ID_VALIDATORS.get(name) if isinstance(name, str) else None
-    )
-    if validator is None:
-        return None
-    return True if validator(window_id) else None
+    validator = _backend_window_id_validator(backend)
+    if validator is not None:
+        return True if validator(window_id) else None
+    if _declared_capabilities(backend) is _MISSING:
+        return True
+    return None
+
+
+def is_foreign_window_id(window_id: str, backend: object | None = None) -> bool:
+    """True only when the backend provably owns a DIFFERENT id namespace.
+
+    The operator-facing twin of ``_window_id_is_in_backend_namespace``: that
+    function never turns a foreign id into proof of absence (``None`` keeps
+    reconciliation from killing what it cannot recognize), while this one
+    certifies foreignness only when the active backend declares a validator
+    and the id fails it. Warnings and user-facing "this will not recover"
+    messages may claim exactly what this proves and nothing more.
+    """
+    backend = _resolve_backend(backend)
+    validator = _backend_window_id_validator(backend)
+    return validator is not None and not validator(window_id)
+
+
+def backend_display_name(backend: object | None = None) -> str:
+    """The backend's capability name, for operator-facing text.
+
+    A backend that declares no name is still "another backend" to the
+    operator; the fallback keeps user-facing sentences honest without
+    exposing the capability object.
+    """
+    capabilities = _declared_capabilities(_resolve_backend(backend))
+    return getattr(capabilities, "name", "another backend")
 
 
 async def list_windows_for_reconciliation(
@@ -79,7 +118,7 @@ async def list_windows_for_reconciliation(
 
     method = getattr(backend, "list_windows_for_reconciliation", None)
     if not callable(method):
-        name = getattr(getattr(backend, "capabilities", None), "name", "unknown")
+        name = getattr(_declared_capabilities(backend), "name", "unknown")
         raise RuntimeError(
             f"Multiplexer backend {name!r} does not support reconciliation listings"
         )

@@ -80,7 +80,13 @@ from ...thread_router import thread_router
 from ...providers import detect_provider_from_pane, get_provider_for_window
 from ...multiplexer import multiplexer as tmux_manager
 from ...multiplexer.base import canonical_window_id
+from ...multiplexer.reconciliation import (
+    backend_display_name,
+    is_foreign_window_id,
+    window_snapshot,
+)
 from ...utils import handle_general_topic_message, is_general_topic, task_done_callback
+from ..polling.namespace_watch import migration_guidance
 
 if TYPE_CHECKING:
     from telegram.ext import ContextTypes
@@ -364,6 +370,33 @@ async def _handle_unbound_topic(
     return True
 
 
+async def _reply_permanent_binding_block(window_id: str, message: Message) -> bool:
+    """Stable guidance for bindings no retry can recover (TASK-73).
+
+    Two permanent conditions share this guard: a legacy Herdr tab or pane
+    binding blocked pending rebind, and a window id provably foreign to
+    the active backend's namespace (post-flip state). Each answers once
+    with what to do; neither invites another send.
+    """
+    if window_query.is_legacy_herdr(window_id) is True:
+        await safe_reply(
+            message,
+            "⚠ This topic uses a legacy Herdr tab or pane binding and is blocked. "
+            "Archive it with /unbind, then explicitly bind a listed session target.",
+        )
+        return True
+
+    if is_foreign_window_id(window_id, tmux_manager):
+        await safe_reply(
+            message,
+            "⚠ This topic is bound to a window id that this bridge's backend "
+            f"({backend_display_name(tmux_manager)}) does not recognize. "
+            + migration_guidance("This topic", "stays"),
+        )
+        return True
+    return False
+
+
 async def _handle_dead_window(
     window_id: str,
     user_id: int,
@@ -378,20 +411,12 @@ async def _handle_dead_window(
 
     Returns True if the window is dead (handled), False if still alive.
     """
-    if window_query.is_legacy_herdr(window_id) is True:
-        await safe_reply(
-            message,
-            "⚠ This topic uses a legacy Herdr tab or pane binding and is blocked. "
-            "Archive it with /unbind, then explicitly bind a listed session target.",
-        )
+    if await _reply_permanent_binding_block(window_id, message):
         return True
 
     # One confirmed read: find_window_by_id answers None both for a window
     # that is gone and for a backend that could not be reached, and the branch
     # below unbinds the topic when the cached cwd has also gone stale.
-    # Lazy: importing the reconciliation seam at module load forms a cycle.
-    from ...multiplexer.reconciliation import window_snapshot
-
     confirmed, w = await window_snapshot(window_id, tmux_manager)
     if not confirmed:
         await safe_reply(

@@ -1,6 +1,6 @@
 # Task 73: osservabilita' del flip (binding stranieri + errore accurato)
 
-Status: open (aperto 2026-12-11 dalla verifica M3 del premortem cutover hc; non blocca il pilota parallelo, ma va fatto prima di qualsiasi flip di produzione)
+Status: Done (implementato il 2026-12-22, vedi Esito in coda)
 
 ## Contesto
 
@@ -37,3 +37,41 @@ Batteria completa + test che pinnano: warning+notifica una-tantum (conteggio
 per chat, latch per insieme), silenzio quando i binding sono coerenti, i due
 testi d'errore distinti. Nessun nuovo segnale nel caso pilota parallelo
 (binding coerenti con il backend fin dal primo avvio).
+
+## Esito (2026-12-22)
+
+Implementato su fork/main in giornata. Tre pezzi:
+
+1. reconciliation: is_foreign_window_id (la prova positiva di estraneita',
+   gemella operativa di _window_id_is_in_backend_namespace, che resta la
+   lettura di reconciliation e non trasforma mai l'id straniero in prova di
+   assenza) + backend_display_name; refactoring dell'estrazione delle
+   capabilities in _declared_capabilities/_backend_window_id_validator.
+2. handlers/polling/namespace_watch: nuovo watch agganciato al gate del
+   topic-check accanto a delivery_watch. WARNING nel journal a cambio di
+   stato (latch sull'insieme globale), UNA notifica per chat latched per
+   insieme, inviata nel thread di un topic interessato (non bare General),
+   riprovata al pass successivo solo se la consegna fallisce; silenzio
+   totale coi binding coerenti (caso pilota parallelo).
+3. text_handler: _reply_permanent_binding_block fonde il ramo legacy-herdr
+   con il nuovo ramo foreign-namespace; il messaggio ora nomina il backend
+   attivo e la via di migrazione, senza invitare a ritentare; il testo
+   condiviso vive in migration_guidance (namespace_watch) perche' le due
+   superfici descrivono la stessa condizione.
+
+Test: test_reconciliation_namespace.py (mute-not-dead entrambe le direzioni
+del flip = esito del punto 6 di TASK-72, matrice is_foreign_window_id),
+test_namespace_watch.py (7 casi: latch, cambiamento di insieme, ricorrenza
+post-clear, retry fallito, due chat, mai raise), 2 casi in
+test_text_handler.py. Batteria completa 10321 passed + test cicli import
+267 passed; ruff, lazy-lint, pyright puliti.
+
+Gates: /simplify (3 revisori paralleli: riuso, qualita', efficienza) e
+code-review high eseguiti; i 4 nits del review (corsa latch con send in
+volo, promessa eccessiva nel testo ora attenuata a "does not recognize",
+consegna senza thread, commento Lazy stantio) sono tutti sistemati. I
+consolidamenti troppo larghi per questo diff (pattern notifica diretta nei
+tre watch, flush helper di test) sono file in TASK-189.
+
+Nota di perimetro: l'implementazione e' per il lato Telegram del fork; il
+diff tocca solo moduli fork-side gia' fuori dall'hot upstream.

@@ -21,6 +21,7 @@ from ...utils import log_throttle_sweep
 from ...session_protocol.telegram import TelegramSessionAdapter
 from ..live.live_view import tick_live_views
 from .delivery_watch import check_delivery_wedges
+from .namespace_watch import check_foreign_namespace_bindings
 from .orphan_watch import check_orphan_bindings
 from .updater_liveness import check_updater_liveness
 from ..topics.topic_deletion import cleanup_retired_topics
@@ -94,6 +95,10 @@ async def run_periodic_tasks(
         log_throttle_sweep()
         # Late in the block so a raise here cannot skip the peers.
         await check_delivery_wedges(client)
+        # Task-73: after a backend flip the previous backend's topics are
+        # mute and the bridge says nothing; this is the signal that names
+        # them. It swallows its own errors so the peers below still run.
+        await check_foreign_namespace_bindings(client)
         # Truly last: the orphan pass guards its own per-window errors, so
         # a raise inside it cannot skip anything that still owes a run.
         await check_orphan_bindings(client, all_windows)
