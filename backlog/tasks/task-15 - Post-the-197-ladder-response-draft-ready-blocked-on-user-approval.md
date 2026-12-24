@@ -1,7 +1,7 @@
 ---
 id: TASK-15
 title: Post the #197 ladder response (draft ready, blocked on user approval)
-status: Open (attesa risposta upstream)
+status: Done (risposta arrivata, vedi chiusura in coda)
 assignee: []
 created_date: '2026-09-04 19:30'
 updated_date: '2026-09-04 19:30'
@@ -26,3 +26,11 @@ Rietichettato "attesa risposta upstream": la risposta e' stata postata dal
 maintainer il 2026-09-01 (STATUS CORRECTION nel corpo, verificata via API).
 Il task resta aperto solo come promemoria della risposta upstream di #197; il
 titolo del file e' storico.
+
+## Chiusura 2026-12-24
+
+Letto lo stato attuale di #197 su alexei-led/ccgram: chiuso, stesso
+esito di #195. Il maintainer ha riconosciuto nel thread che l'issue
+originale sovraccaricava la proposta e ha reso pubblico quanto serviva
+nel pacchetto paoloantinori/ccgram-ext (icone identita' per topic).
+Anche qui il dialogo upstream e' esaurito nel thread.

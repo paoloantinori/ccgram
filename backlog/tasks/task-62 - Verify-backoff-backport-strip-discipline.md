@@ -1,6 +1,6 @@
 # Task 62: verify-backoff backport strip discipline
 
-Status: closed 2026-12-22 (decisione compose: #359 arrivato col merge v4.25, vedi chiusura in coda)
+Status: open (proposta al maintainer con raccomandazione, vedi coda)
 
 ## Context
 
@@ -44,3 +44,19 @@ verificate con grep). La decisione compose-or-replace si e' quindi risolta in
 COMPOSE: il clamp read-layer di #359 e i cap delivery-layer del fork
 coesistono. La strip list qui sopra e' obsoleta e sopravvive solo come
 documento storico del five-fix backport (2026-10-31).
+
+## Proposta al maintainer (2026-12-24, su richiesta)
+
+La decisione compose-o-replace non la prendo io; ecco la raccomandazione.
+
+Raccomando COMPOSE e quindi la chiusura di questo task. Fatti: #359 e'
+arrivato con l'onda v4.25 e i suoi simboli vivono in transcript_reader.py
+(20 occorrenze verificate il 2026-12-22); il clamp read-layer e i cap
+delivery-layer del fork coesistono da un mese su entrambi i bridge senza
+incidenti; la strip list e' superata (il merge l'ha resa impossibile da
+applicare). REPLACE cancellerebbe i cap delivery-layer che portano la
+storia degli incidenti di replay del fork (task-60, task-184) senza un
+motivo misurato: nessun incidente attribuibile alla sovrapposizione.
+
+Con il tuo OK chiudo; se preferisci REPLACE, il lavoro e' aprire un task
+dedicato alla rimozione ordinata dei cap delivery-layer.

@@ -1,4 +1,4 @@
-# Task 66: replay ciclico ogni 20 minuti della coda finale di session 189bb113 (Mac)
+# Task 66B: replay ciclico ogni 20 minuti della coda finale di session 189bb113 (Mac)
 
 Status: closed 2026-12-22 (non piu' osservabile, NON risolto: vedi chiusura in coda)
 
@@ -68,3 +68,8 @@ candidati restano quelli del file (ri-adozione da session_map con offset
 stantio, timer della agent-status push, ciclo di riconciliazione dei target).
 Se la famiglia si ripresenta, riaprire qui e partire dai candidati. Nota:
 collisione di id con l'altro file task-66 (timestamp UTC, gia' Done).
+
+## Rinumerato 2026-12-24
+
+Da task-66 a task-66B: l'id 66 collideva con il file dei timestamp
+(questo era gia' Done). I riferimenti storici al replay restano validi.

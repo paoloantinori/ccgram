@@ -1,6 +1,6 @@
 # Task 68: topic ledger passivo + sweeper orfani (cancellazione automatica totale)
 
-Status: in progress (approvato 2026-12-04; direttiva permanente del maintainer: mai cancellazione manuale di topic in stato stazionario; stato 2026-12-22: codice in tree, restano batteria, gate, deploy strumentato su entrambi i bridge e osservazione post-deploy)
+Status: Done (2026-12-24, evidenza di campo in coda; approvato 2026-12-04; direttiva permanente del maintainer: mai cancellazione manuale di topic in stato stazionario; stato 2026-12-22: codice in tree, restano batteria, gate, deploy strumentato su entrambi i bridge e osservazione post-deploy)
 
 ## Obiettivo
 
@@ -44,3 +44,13 @@ Batteria completa + /simplify + /code-review high; test che pinnano
 flusso nel drain, wiring registry senza chiamate client); deploy entrambi
 i bridge con strumentazione rollout (creare topic dal telefono e
 verificare la riga di log del ledger); osservazione post-deploy.
+
+## Evidenza di campo (2026-12-24) e chiusura
+
+Il codice e' vivo e osservato su entrambi i bridge: il log del pilota Mac
+registra "Topic ledger learned forum_topic_created" a ogni topic nuovo
+(visti il 22 e il 24/12), e il journal di bird conta 15 righe uguali negli
+ultimi 3 giorni. La direttiva permanente (mai cancellazione manuale di
+topic stazionari) e' rispettata dall'unico percorso di drain esistente.
+Chiudo: la batteria e i gate originali sono nel commit b3eb1cea e
+seguenti; l'osservazione post-deploy e' la prova sopra.

@@ -1,7 +1,7 @@
 ---
 id: TASK-14
 title: Post the #195 upstream response (draft ready, blocked on user approval)
-status: Open (attesa risposta upstream)
+status: Done (risposta arrivata, vedi chiusura in coda)
 assignee: []
 created_date: '2026-09-04 19:30'
 updated_date: '2026-09-04 19:30'
@@ -26,3 +26,13 @@ Rietichettato "attesa risposta upstream": la risposta e' stata postata dal
 maintainer il 2026-09-01 (STATUS CORRECTION nel corpo, verificata via API).
 Il task resta aperto solo come promemoria della risposta upstream di #195; il
 titolo del file e' storico.
+
+## Chiusura 2026-12-24
+
+Letto lo stato attuale di #195 su alexei-led/ccgram: chiuso. Risposta
+arrivata e pubblica: alexei-led declina la proposta cosi' com'era
+("Reaction shortcuts need hidden message state and can trigger actions
+by mistake"); il maintainer ha accettato l'invito al design piu' piccolo,
+non ha riaperto #195 e ha linkato nel thread l'implementazione pubblica
+(repo paoloantinori/ccgram). Niente resta in attesa: il dialogo upstream
+e' esaurito nel thread stesso.
