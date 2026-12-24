@@ -18,6 +18,19 @@ from ccgram.thread_router import thread_router
 from ccgram.session_monitor import NewWindowEvent, SessionMonitor
 
 
+@pytest.fixture(autouse=True)
+def _reset_global_router_after_each_test():
+    """TASK-186: the real router is a module global, so clean up on the way out.
+
+    The ``sm`` fixture resets at setup, but bindings written during a test
+    leaked into the process and the sync audit read them as ghosts when
+    collection order put it after this file.
+    """
+    thread_router.reset()
+    yield
+    thread_router.reset()
+
+
 @pytest.fixture
 def sm(monkeypatch: pytest.MonkeyPatch) -> SessionManager:
     """SessionManager with disk I/O disabled."""

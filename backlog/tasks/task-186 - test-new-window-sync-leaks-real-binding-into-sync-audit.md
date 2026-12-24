@@ -1,7 +1,7 @@
 ---
 id: TASK-186
 title: test_new_window_sync leaks a real thread_router binding into sync audit tests
-status: Done (assorbito in TASK-67)
+status: Done (fissato 2026-12-24, vedi chiusura)
 assignee: []
 created_date: '2026-10-29 08:05'
 updated_date: '2026-10-29 08:05'
@@ -38,3 +38,12 @@ extend the sync audit test's existing save/restore fixture to also clear
 
 Assorbito nella voce igiene test di TASK-67 (che ora porta il dettaglio della
 coppia che fallisce e la fix direction). Nessun lavoro ulteriore qui.
+
+## Chiusura 2026-12-24
+
+Fissato con fixture autouse nel file che perdeva (reset del router globale
+prima e dopo ogni test, convenzione dei sibling del conftest): controfatto
+provato, la coppia avvelenata fallisce senza la fixture e passa con (70
+verdi). Review consolidata: pulita, reset() copre tutto cio' che questi
+test scrivono, nessun test dipende dalla contaminazione. La voce igiene
+in TASK-67 resta come cronaca; il fix vive qui.

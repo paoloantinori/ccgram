@@ -116,3 +116,15 @@ di ogni PR, mai feature del fork, accordo esplicito del maintainer per aprire.
   non traccia questa scansione).
 - Fix Mac di riferimento gia' applicati il 2026-12-22: plist Interactive
   (ore 16:03), wrapper ccgram-hc-run in ccgram-hc-ensure.
+
+## Verifica di meccanismo (2026-12-24, prima dell'issue upstream)
+
+Letti scan/_line_windows sul codice (identico in upstream): la ricorrelazione
+con since legge ALL'INDIETRO da fine file e si ferma alla finestra piu'
+vecchia del delivery pendente ("a caller that stops early reads only the
+windows it took"). Il costo file-intero-da-zero NON e' quindi il meccanismo
+delle finestre pluriorarie: il sospetto si sposta sulla passeggiata startup
+sui molti file (2498) con attese a EOF. L'issue upstream si apre DOPO la
+misurazione post-reboot di TASK-77, quando il percorso caldo e' inchiodato:
+aprire ora significherebbe dichiarare un meccanismo non provato. Nessun
+duplicato aperto upstream sul tema (ricerca del 24/12 fatta).
