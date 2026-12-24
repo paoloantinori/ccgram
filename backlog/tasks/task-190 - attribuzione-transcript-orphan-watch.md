@@ -61,3 +61,14 @@ attuale, documentandolo).
 - Il primo retry post-quarantena inviato durante la rampa di riavvio del
   long-poll non e' mai stato ricevuto (msg 161: nessun log): verificare
   se il PTB poll lascia buchi su restart immediato.
+
+## Correlazione carico (2026-12-24)
+
+I flap "Multiplexer listing could not be confirmed" del backend hc sono
+cronici (175 traceback nel log pilota) e correlano col carico del Mac:
+durante la verifica live del TASK-191 Gap B il load era 81-90 e le listing
+RPC del ponte andavano in timeout mentre il CLI diretto rispondeva sempre.
+Il click di risposta al dialogo e' fallito in quella finestra per timeout
+del callback (il ponte non onora il callback entro i 10s di Telegram).
+Nota per il flip: sotto carico simile, qualunque operazione del ponte che
+richieda una listing hc puo' degradare; e' ambiente, non codice nuovo.
