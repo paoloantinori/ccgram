@@ -1,7 +1,7 @@
 ---
 id: TASK-187
 title: Tetto al lookback della ricorrelazione (scansione startup lenta)
-status: To Do
+status: Done (verdetto 2026-12-24: non giustificato, misura 71 s)
 assignee: []
 created_date: '2026-12-22 16:27'
 updated_date: '2026-12-22 16:27'
@@ -128,3 +128,24 @@ sui molti file (2498) con attese a EOF. L'issue upstream si apre DOPO la
 misurazione post-reboot di TASK-77, quando il percorso caldo e' inchiodato:
 aprire ora significherebbe dichiarare un meccanismo non provato. Nessun
 duplicato aperto upstream sul tema (ricerca del 24/12 fatta).
+
+## Verdetto (2026-12-24): CHIUSO come non giustificato
+
+La misura controllata esiste: reboot reale del 23/12 17:09 CET, finestra
+fredda Starting -> prima consegna (kind=message) = 71 secondi sul bridge
+principale, con priorita' Interactive. La regola del punto 1 della
+checklist e' netta: secondi = era tutta carestia di CPU, il tetto non
+serve. Chiudo.
+
+Caveat onesti che restano a verbale:
+- le finestre pluriorarie del 22/12 erano riavvii a caldo in giornata
+  (il giorno della carestia sotto carico 46-70), non boot: la bimodalita'
+  resta attribuita a quel regime, non spiegata da questo task;
+- la lettura del codice (24/12) mostra la ricorrelazione gia' limitata
+  all'indietro per costruzione: il sospetto file-intero-da-zero era
+  infondato;
+- l'issue upstream e' di conseguenza ritirata: nessun meccanismo provato
+  da riportare. Se una futura finestra controllata dovesse tornare a
+  decine di minuti, si riapre da qui con i candidi gia' scritti.
+
+I dati py-spy e la baseline dei log restano in questo file come cronaca.

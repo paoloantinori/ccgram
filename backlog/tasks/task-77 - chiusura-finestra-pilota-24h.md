@@ -127,3 +127,37 @@ terminale in quarantena e' read-only). Citazione: "se risolvi tu per me,
 mascheriamo il problema e basta". Corretto: i criteri di uso reale si
 misurano senza terminali di servizio. I due gap sono TASK-191 e il
 verdetto del criterio 1 resta rosso finche' non sono risolti o accettati.
+
+## Reboot verificato retroattivamente (2026-12-24, sul reboot del 23/12 17:09 CET)
+
+Il maintainer ha fatto presente che il Mac si e' riavviato recentemente: il
+reboot del 23/12 17:09 CET copre il criterio 2 SENZA un riavvio di servizio.
+Scoreboard (tempi UTC, log datati):
+
+- (a) SOPRAVVIVENZA AL BOOT: SI'. Bridge produzione partito alle 16:11:28
+  (~2 min dal boot: wait-unlock + LaunchDaemon) e stabile per 17 ore fino
+  al deploy del 24. Pilota partito alle 16:11:39. Nota: TRE start rapidi
+  di produzione (16:11:28/38/48) prima dell'assestamento: churn d'avvio
+  da tenere d'occhio, non bloccante.
+- (b) KUMA: 99 (pilota) regge: buco di push 10m16s, un solo PENDING alle
+  16:11:11, mai DOWN, nessuna notifica. 101 (mcp-watchdog) NO in senso
+  stretto: PENDING x2, DOWN 16:12:33 per ~2m53s con due notifiche
+  important: la tolleranza configurata (interval 600 + retry 60 x2 =
+  ~12 min) e' inferiore alla pausa reale di cron su cold boot (~15 min).
+  Raccomandazione al maintainer: alzare la finestra del 101 (retry 120 o
+  maxretries 3) o accettare la pagina a ogni boot; e' politica di alert,
+  non guasto. Al rientro il 101 riporta parked/self-heal pending fino alle
+  16:40: contenuto informativo corretto.
+- (c) RESUME TERMINALI KEPT hc: NON verificabile da questo reboot (nessun
+  terminale sicuramente vivo al momento del riavvio). Resta aperto per il
+  prossimo reboot naturale con sessioni vive: nessun riavvio di servizio.
+- (d) VPN bird: SI', overlay raggiungibile (192.168.30.1).
+
+MISURAZIONE (criterio 3): finestra fredda post-boot Starting -> prima
+consegna = 71 secondi, con consegna vera (kind=message, topic legato).
+Verdetto nel task-187: il tetto al lookback NON e' giustificato.
+
+Criterio 4 (zero rollback): le tornate del 22/12 hanno richiesto cure
+manuali (trust via hc keys, correzione session map); l'ultima tornata
+post-fix (24/12, t8) non ha richiesto NESSUN intervento da terminale,
+solo un retry dopo la quarantena dei 30s: normale uso da Telegram.
