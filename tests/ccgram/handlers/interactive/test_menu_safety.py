@@ -170,11 +170,31 @@ async def test_native_menu_uses_declared_controls_not_provider_name(display, ui_
     display.adapter.send_keys.assert_not_called()
 
 
-async def test_advisory_view_exposes_only_refresh(display):
+async def test_advisory_view_exposes_navigation_keys(display):
+    """TASK-191: an unverified screen is drivable, not read-only."""
     keyboard = await render(
         display, StatusUpdate("Unverified", "SelectionUI", True, "SelectionUI", True)
     )
-    assert [b.text for row in keyboard.inline_keyboard for b in row] == ["🔄"]
+    labels = [b.text for row in keyboard.inline_keyboard for b in row]
+    assert labels == ["␣ Space", "↑", "⇥ Tab", "←", "↓", "→", "⎋ Esc", "🔄", "⏎ Enter"]
+
+
+async def test_advisory_trust_dialog_gets_explicit_buttons(display):
+    """TASK-191: the known folder-trust dialog answers in one tap."""
+    keyboard = await render(
+        display,
+        StatusUpdate(
+            "Trust this folder?\n/Users/pantinor\nFiles here can run code",
+            "SelectionUI",
+            True,
+            "SelectionUI",
+            True,
+        ),
+    )
+    labels = [b.text for row in keyboard.inline_keyboard for b in row]
+    assert labels[0] == "✅ Yes, trust this folder"
+    assert labels[1] == "❌ No, exit (Esc)"
+    assert "⏎ Enter" in labels
 
 
 @pytest.mark.parametrize("ui_type", ["PiTest", "CodexTest", "ClaudeTest"])

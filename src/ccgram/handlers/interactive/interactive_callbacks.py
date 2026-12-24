@@ -26,6 +26,7 @@ from ..callback_data import (
     CB_ASK_RIGHT,
     CB_ASK_SPACE,
     CB_ASK_TAB,
+    CB_ASK_TRUST_KEY,
     CB_ASK_UP,
     CB_MENU_CONTROL,
 )
@@ -37,7 +38,9 @@ from .pi_controls import (
 )
 from ..messaging_pipeline.message_sender import ack_reaction, safe_reply
 from .interactive_ui import (
+    KNOWN_BLOCKING_DIALOGS,
     PromptStateError,
+    _capture_interactive_content,
     pane_has_interactive_prompt,
     get_menu_reply_target,
     get_interactive_window,
@@ -114,6 +117,32 @@ def parse_direct_choice_callback(
     return key, int(sequence_text), target, None
 
 
+def parse_trust_key_callback(
+    data: str,
+) -> tuple[str, str | None, tuple[str, ...]] | None:
+    """Parse a trust-key callback without splitting opaque target IDs.
+
+    Format: ``aq:trustkey:<seq>:<target>:<Key+Key>``. Returns (target,
+    pane_or_None, keys), or None when the payload is malformed. The
+    sequence is parsed but never validated: unverified windows have no
+    latch to check (TASK-191).
+    """
+    if not data.startswith(CB_ASK_TRUST_KEY):
+        return None
+    remainder = data.removeprefix(CB_ASK_TRUST_KEY)
+    sequence_text, sep1, rest = remainder.partition(":")
+    target, sep2, keys_spec = rest.rpartition(":")
+    if not (sep1 and sep2) or not sequence_text.isdecimal() or not keys_spec:
+        return None
+    # Lazy: callback_data keeps the pane separator colocated with other formats.
+    from ..callback_data import CB_PANE_DELIMITER
+
+    if CB_PANE_DELIMITER in target:
+        window_id, pane_id = target.split(CB_PANE_DELIMITER, 1)
+        return window_id, pane_id, tuple(k for k in keys_spec.split("+") if k)
+    return target, None, tuple(k for k in keys_spec.split("+") if k)
+
+
 def match_interactive_prefix(data: str) -> tuple[str, str, str | None] | None:
     """Match callback data against interactive UI prefixes.
 
@@ -132,6 +161,11 @@ def match_interactive_prefix(data: str) -> tuple[str, str, str | None] | None:
     if direct_choice is not None:
         _, _, window_id, pane_id = direct_choice
         return CB_ASK_CHOICE, window_id, pane_id
+
+    trust = parse_trust_key_callback(data)
+    if trust is not None:
+        target, pane_id, _keys = trust
+        return CB_ASK_TRUST_KEY, target, pane_id
 
     # Lazy: avoid a module-level import that ruff flags as unused before the
     # function body is reached; CB_PANE_DELIMITER is a plain string constant.
@@ -227,12 +261,41 @@ async def _handle_navigation_key(
     ):
         await query.answer("This prompt has expired", show_alert=True)
         return
-    if expected_prompt is None:
-        await query.answer(
-            "Unverified terminal UI. Use /toolbar or the terminal.", show_alert=True
-        )
-        return
     tmux_key, refresh_ui = INTERACTIVE_KEY_MAP[cb_prefix]
+    if expected_prompt is None:
+        # TASK-191: unverified windows (quarantined launches, advisory
+        # views) are drivable: ownership was checked by the caller, the keys
+        # go to the terminal without the latch machinery, and there is no
+        # sequence to advance. Freshness gate: the keys fly only while the
+        # screen still looks interactive, so a stale keyboard from a moved-
+        # on session stays inert instead of typing blindly.
+        try:
+            captured = await _capture_interactive_content(window_id, pane_id=pane_id)
+        except Exception:  # noqa: BLE001 - failed capture means not drivable
+            captured = None
+        if captured is None or not captured[2]:
+            await query.answer("This dialog is gone", show_alert=True)
+            return
+        sent, message_text = await adapter.send_keys(
+            window_id, [tmux_key], pane_id=pane_id, action_id=action_id
+        )
+        if not sent:
+            await query.answer(
+                message_text or "Unable to send key. Try again.", show_alert=True
+            )
+            return
+        await query.answer(INTERACTIVE_KEY_LABELS.get(cb_prefix, message_text))
+        if refresh_ui:
+            await asyncio.sleep(0.5)
+            await handle_interactive_ui(
+                client,
+                user_id,
+                window_id,
+                thread_id,
+                pane_id=pane_id,
+                chat_id=chat_id,
+            )
+        return
     sent, message_text = await adapter.send_keys(
         window_id,
         [tmux_key],
@@ -259,6 +322,60 @@ async def _handle_navigation_key(
     else:
         await clear_interactive_msg(user_id, client, thread_id, chat_id=chat_id)
     await query.answer(INTERACTIVE_KEY_LABELS.get(cb_prefix, message_text))
+
+
+async def _handle_trust_keys(
+    query: CallbackQuery,
+    user_id: int,
+    thread_id: int | None,
+    chat_id: int | None,
+    window_id: str,
+    pane_id: str | None,
+    data: str,
+    adapter,
+    client: TelegramClient,
+    action_id: str,
+) -> None:
+    """Run a known dialog's key sequence (TASK-191), latch-free.
+
+    Freshness gate: the sequence runs only while the SAME dialog is still
+    on the screen, so a stale keyboard from an answered or moved-past
+    dialog stays inert (the "Yes" of this family enables code execution).
+    Ownership was checked by the caller; the re-render afterwards shows
+    the screen that follows the answer.
+    """
+    parsed = parse_trust_key_callback(data)
+    if parsed is None or not parsed[2]:
+        await query.answer("Nothing to send", show_alert=True)
+        return
+    _target, pane_id, keys = parsed
+    try:
+        captured = await _capture_interactive_content(window_id, pane_id=pane_id)
+    except Exception:  # noqa: BLE001 - a failed capture must not answer blindly
+        captured = None
+    if captured is None or not any(
+        marker in captured[1] for marker, _label, _keys in KNOWN_BLOCKING_DIALOGS
+    ):
+        await query.answer("This dialog is gone", show_alert=True)
+        return
+    sent, message_text = await adapter.send_keys(
+        window_id, list(keys), pane_id=pane_id, action_id=action_id
+    )
+    if not sent:
+        await query.answer(
+            message_text or "Unable to send the answer. Try again.", show_alert=True
+        )
+        return
+    await query.answer("Sent")
+    await asyncio.sleep(0.5)
+    await handle_interactive_ui(
+        client,
+        user_id,
+        window_id,
+        thread_id=thread_id,
+        pane_id=pane_id,
+        chat_id=chat_id,
+    )
 
 
 async def handle_interactive_callback(
@@ -322,7 +439,7 @@ async def handle_interactive_callback(
                 user_id,
                 thread_id,
                 chat_id,
-                message.message_id if message is not None else None,
+                message_id,
                 window_id,
                 pane_id,
                 parse_direct_choice_callback(data),
@@ -333,6 +450,20 @@ async def handle_interactive_callback(
             return
 
         client = PTBTelegramClient(context.bot)
+        if cb_prefix == CB_ASK_TRUST_KEY:
+            await _handle_trust_keys(
+                query,
+                user_id,
+                thread_id,
+                chat_id,
+                window_id,
+                pane_id,
+                data,
+                adapter,
+                client,
+                action_id,
+            )
+            return
         if cb_prefix == CB_ASK_REFRESH:
             if not is_current_interactive_message(
                 user_id, thread_id, chat_id, message_id

@@ -52,6 +52,10 @@ CB_ASK_ENTER = "aq:enter:"  # aq:enter:<window>
 CB_ASK_SPACE = "aq:spc:"  # aq:spc:<window>
 CB_ASK_TAB = "aq:tab:"  # aq:tab:<window>
 CB_ASK_REFRESH = "aq:ref:"  # aq:ref:<window>
+# aq:trustkey:<seq>:<window>[:<pane>]:<Key+Key>: explicit buttons for known
+# blocking dialogs (TASK-191); the payload carries the key sequence to run,
+# so the dispatch works on windows that are not verified yet.
+CB_ASK_TRUST_KEY = "aq:trustkey:"  # aq:trustkey:<seq>:<target>:<Key+Key>
 CB_ASK_CHOICE = "aq:pick:"  # aq:pick:<key>:<sequence>:<window>
 CB_MENU_CONTROL = "aq:pi:"  # aq:pi:<action>:<sequence>:<window>
 

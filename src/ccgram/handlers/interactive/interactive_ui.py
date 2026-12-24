@@ -52,6 +52,7 @@ from ..callback_data import (
     CB_ASK_ESC,
     CB_ASK_LEFT,
     CB_ASK_REFRESH,
+    CB_ASK_TRUST_KEY,
     CB_ASK_RIGHT,
     CB_ASK_SPACE,
     CB_ASK_TAB,
@@ -518,6 +519,55 @@ def advance_interactive_sequence(
         _interactive_sequences[ikey] += 1
 
 
+# Dialogs the bridge recognises on an unverified screen: (marker on the
+# captured text, button label, key sequence in adapter key names). Each
+# sequence is carried in the callback data (TASK-191), so the answer runs
+# whether or not the window has verified yet.
+# Dialogs the bridge recognises on an unverified screen: (marker on the
+# captured text, button label, key sequence in adapter key names). Each
+# sequence is carried in the callback data (TASK-191), so the answer runs
+# whether or not the window has verified yet. The sequences assume the
+# dialog renders with the cursor on the negative entry and the positive
+# one right below it, as Claude Code rendered it on 2026-12-22; if an
+# upstream change reorders focus, retune the sequences here. Buttons are
+# advisory-only by design: a blocking latch already drives its own
+# keyboard with per-prompt choices.
+KNOWN_BLOCKING_DIALOGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("Trust this folder?", "✅ Yes, trust this folder", ("Down", "Enter")),
+    ("Trust this folder?", "❌ No, exit (Esc)", ("Escape",)),
+)
+
+
+def detect_known_dialog_buttons(
+    content: str,
+    window_id: str,
+    sequence: int,
+    pane_id: str | None = None,
+) -> tuple[tuple[str, str, str], ...]:
+    """Explicit buttons for blocking dialogs recognised on the screen.
+
+    Returns (label, callback_data, marker) triples for every known dialog
+    whose marker appears in the captured text; empty when none match, in
+    which case the navigation keys remain the only answer. The marker is
+    returned so the dispatch can require the same dialog still on screen
+    before running the sequence. The target carries the pane like the
+    navigation keys, so a split window answers in the pane that asked.
+    """
+    # Lazy: callback_data keeps the pane separator colocated with other formats.
+    from ..callback_data import CB_PANE_DELIMITER
+
+    target = f"{window_id}{CB_PANE_DELIMITER}{pane_id}" if pane_id else window_id
+    buttons: list[tuple[str, str, str]] = []
+    for marker, label, keys in KNOWN_BLOCKING_DIALOGS:
+        if marker not in content:
+            continue
+        payload = f"{CB_ASK_TRUST_KEY}{sequence}:{target}:{'+'.join(keys)}"
+        buttons.append(
+            (label, compact_callback_data(CB_ASK_TRUST_KEY, payload, window_id), marker)
+        )
+    return tuple(buttons)
+
+
 def _build_interactive_keyboard(
     window_id: str,
     ui_name: str = "",
@@ -526,6 +576,7 @@ def _build_interactive_keyboard(
     sequence: int = 0,
     menu: TerminalMenu | None = None,
     advisory: bool = False,
+    dialog_buttons: tuple[tuple[str, str, str], ...] = (),
 ) -> InlineKeyboardMarkup:
     """Build keyboard for interactive UI navigation.
 
@@ -534,6 +585,10 @@ def _build_interactive_keyboard(
 
     When ``pane_id`` is set, it is appended to each callback data so
     responses route to a specific pane instead of the window's active pane.
+
+    ``dialog_buttons`` (TASK-191) are explicit (label, callback_data) pairs
+    for a recognised blocking dialog; they lead the keyboard so the answer
+    is one tap, and the navigation keys stay available for anything else.
     """
     if menu is not None and not advisory:
         return build_menu_keyboard(
@@ -563,10 +618,16 @@ def _build_interactive_keyboard(
             callback_data=compact_callback_data(CB_ASK_CHOICE, payload, window_id),
         )
 
-    if advisory:
-        return InlineKeyboardMarkup([[btn("🔄", CB_ASK_REFRESH)]])
-
     rows: list[list[InlineKeyboardButton]] = []
+    if dialog_buttons:
+        # TASK-191: recognised dialogs answer in one tap. The sequence lives
+        # in the callback data, so these work on unverified windows too.
+        rows.append(
+            [
+                InlineKeyboardButton(label, callback_data=data)
+                for label, data, _marker in dialog_buttons
+            ]
+        )
     # Direct choices come first, while the complete navigation keyboard remains
     # available for multi-select and unrecognised prompts.
     for start in range(0, len(direct_choices), 2):
@@ -861,10 +922,16 @@ async def _render_interactive_ui(
     ):
         return False
     sequence = _next_interactive_sequence(ikey, text, prompt_fingerprint, menu)
+    dialog_buttons = (
+        detect_known_dialog_buttons(content, window_id, sequence, pane_id)
+        if advisory
+        else ()
+    )
     keyboard = _build_interactive_keyboard(
         window_id,
         ui_name=ui_name,
         pane_id=pane_id,
+        dialog_buttons=dialog_buttons,
         direct_choices=()
         if menu is not None or advisory
         else parse_direct_choices(content),
