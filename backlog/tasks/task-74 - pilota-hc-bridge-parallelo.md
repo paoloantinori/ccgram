@@ -1,6 +1,6 @@
 # Task 74: pilota hc, bridge parallelo su bird
 
-Status: PILOTA AVVIATO E SMOKE VERDE (2026-12-11). Deploy codice su entrambi i
+Status: PILOTA MIGRATO SUL MAC il 2026-12-22 (unit di bird disabilitata, finestra ridotta da una settimana a 24h per scelta del maintainer): criteri di successo, verdetto e stato corrente vivono in TASK-77, i gate del flip in TASK-72. Quanto segue e' lo storico dell'avvio su bird. PILOTA AVVIATO E SMOKE VERDE (2026-12-11). Deploy codice su entrambi i
 bridge + start della unit fatti da fable col GO del maintainer (unit attiva,
 "Multiplexer backend wired: hc", event stream vivo). SMOKE punto 2 ESEGUITO da
 zai via userbot (topic "smoke hc" nel gruppo pilota): flusso completo

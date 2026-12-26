@@ -108,7 +108,9 @@ separators had been permanently relegated to ~9x pyte re-emulation
 CPU after deploy: 15-18% of a core (two windows, past the sweep), from
 the 30-43% baseline.
 
-## UPSTREAM PORT STATUS (parked 2026-10-25)
+## UPSTREAM PORT STATUS (chiuso: assorbito upstream in v4.22.0)
+
+Aggiornamento 2026-12-26, letto su GitHub: l'issue #354 e la PR #355 sono state aperte il 2026-10-25. Il maintainer upstream ha chiuso la PR senza unirla il 2026-11-09 e ha riscritto la correzione in #379 (append verificati con dimensione, tail marker e hash incrementale, digest completo solo al cambio di inode, nessuno schedule di backoff), rilasciata in v4.22.0 con co-author; #354 e' chiusa come completata. Il fork la contiene dal merge v4.25. Nessun lavoro upstream residuo su questo tema. Il paragrafo sotto e' lo stato storico del 2026-10-25.
 
 Upstream main moved to v4.18.4 (refactor #350 isolated monitor/lifecycle
 callbacks) and the 5-commit cherry-pick (branch pr/transcript-prefix-rehash,

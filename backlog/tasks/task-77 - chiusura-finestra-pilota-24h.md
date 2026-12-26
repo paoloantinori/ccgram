@@ -1,10 +1,10 @@
 ---
 id: TASK-77
 title: Chiusura finestra pilota 24h (uso reale + reboot controllato + verdetto)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-22 16:20'
-updated_date: '2026-12-22 16:20'
+updated_date: '2026-12-26 20:45'
 labels: [hc, pilot, cutover]
 milestone: m-0
 dependencies: [TASK-74]
@@ -161,3 +161,13 @@ Criterio 4 (zero rollback): le tornate del 22/12 hanno richiesto cure
 manuali (trust via hc keys, correzione session map); l'ultima tornata
 post-fix (24/12, t8) non ha richiesto NESSUN intervento da terminale,
 solo un retry dopo la quarantena dei 30s: normale uso da Telegram.
+
+## Stato al 2026-12-26: cosa resta e chi lo deve fare
+
+Criteri: 2a, 2b (monitor 99), 2d e 3 verdi; 4 verde sull'ultima tornata. Restano aperti:
+
+- Criterio 1 (uso reale), del maintainer: tocco dal vivo dei bottoni di dialogo e giudizio sul menu nuovo, entrambi tracciati in TASK-191.
+- Criterio 2c (resume dei terminali hc kept), del maintainer: serve un riavvio naturale del Mac con sessioni hc vive. Il 26/12 alle 20:38 CET il Mac aveva un uptime di 2 giorni e 7 ore, quindi nessun riavvio e' avvenuto dopo il 24/12.
+- Decisione del maintainer sul monitor kuma 101 (mcp-watchdog): alzare la tolleranza (retry 120 o maxretries 3) oppure accettare la notifica a ogni boot. Non ha un task proprio: la configurazione vive fuori da questo repo, questa riga e' il suo promemoria.
+
+Il verdetto resta sospeso finche' i primi due punti non sono chiusi.

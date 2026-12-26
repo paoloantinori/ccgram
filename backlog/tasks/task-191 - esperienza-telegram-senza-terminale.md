@@ -1,10 +1,10 @@
 ---
 id: TASK-191
 title: Esperienza pilota da solo Telegram: scelte e dialoghi senza terminale di servizio
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-22 23:05'
-updated_date: '2026-12-22 23:05'
+updated_date: '2026-12-26 20:45'
 labels: [ux, pilot, flip-gate]
 milestone: m-0
 dependencies: [TASK-77]
@@ -69,5 +69,19 @@ del piano digitato, la convenienza per cui e' nato. Se in uso reale
 sorprende anche questa forma, il confine si sposta con lo stesso cambio
 (togliere agent_typed dalla guardia in typed_topic.start_from_text).
 
-Gap B (tasti in quarantena + bottoni per dialoghi noti, scelta "entrambe")
-resta da implementare.
+Gap B: vedi la sezione successiva.
+
+## Implementazione Gap B (2026-12-24, commit 98d5ad60)
+
+Implementato con i gate completi (/simplify, code-review high, 10339 test verdi secondo il messaggio di commit). La tastiera della vista in quarantena porta ora le righe di navigazione complete, e i dialoghi bloccanti noti hanno bottoni a un tocco (callback aq:trustkey): prima di eseguire la sequenza il ponte ricattura lo schermo e obbedisce solo se lo stesso dialogo e' ancora presente. Le sequenze assumono il cursore sulla voce negativa, come lo rendeva Claude Code il 2026-12-22.
+
+## Stato al 2026-12-26 (verifica di fable sui processi vivi)
+
+- Mac: il ponte gira 4.25.1.dev255 (avvio 2026-12-24 13:48:16 UTC), quindi contiene Gap A e Gap B.
+- bird: il ponte gira 4.25.1.dev247 (commit 2f5995e0, avvio 2026-12-23 07:38 CET), quindi NON contiene ne' Gap A (f0fb3fd2) ne' Gap B (98d5ad60). Il resoconto del 24/12 diceva "installato su entrambi i ponti": vale per i ponti del Mac, non per bird. Il deploy su bird resta da fare con ccgram-bridge-deploy.sh e richiede il GO del maintainer.
+
+## Cosa manca per chiudere
+
+1. Tocco dal vivo di un bottone di dialogo (Gap B) a carico normale del Mac. Il tentativo del 24/12 e' fallito per timeout del callback con load 81-90 (dettaglio in TASK-190). Lo fa il maintainer dal telefono: e' anche la prova d'uso del criterio 1 di TASK-77.
+2. Giudizio del maintainer sul menu nuovo (Gap A) in uso reale.
+3. Deploy di f0fb3fd2 e 98d5ad60 su bird.
