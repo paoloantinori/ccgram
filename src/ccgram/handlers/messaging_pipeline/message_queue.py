@@ -125,6 +125,14 @@ class _ShardedUserQueue:
         self._unfinished = 0
         self._drained = asyncio.Event()
         self._drained.set()
+        # Per-window unfinished ledger (TASK-192): the join_window()
+        # authority, maintained with the same arithmetic discipline as
+        # _unfinished (put_nowait +1, every task_done -1, compensations
+        # included), so an in-flight task counts until its delivery
+        # settles. The global counter remains the sum of the window ones.
+        self._unfinished_by_window: dict[str, int] = {}
+        self._drained_by_window: dict[str, asyncio.Event] = {}
+        self._last_key: str = ""
 
     def _shard_key(self, task: MessageTask) -> str:
         return getattr(task, "window_id", "") or ""
@@ -145,6 +153,7 @@ class _ShardedUserQueue:
             shard = self._shards[self._order[index]]
             if not shard.empty():
                 self._rr = (index + 1) % count
+                self._last_key = self._order[index]
                 return shard
         return None
 
@@ -152,6 +161,7 @@ class _ShardedUserQueue:
         self._shard_for(task).put_nowait(task)
         self._unfinished += 1
         self._drained.clear()
+        self._bump_window(self._shard_key(task), +1)
         self._wake.set()
 
     async def get(self) -> MessageTask:
@@ -165,10 +175,13 @@ class _ShardedUserQueue:
             await self._wake.wait()
 
     def task_done(self, task: MessageTask | None = None) -> None:
-        # No-arg form settles the shard of the last get() (worker path);
-        # passing the task settles the shard it was re-enqueued into
-        # (drain/re-enqueue compensation paths). Both decrement the facade
-        # ledger: it is the join() authority.
+        # Passing the task settles the shard it belongs to (the worker and
+        # every compensation path do this: the window ledger must follow
+        # the task's own key). The no-arg form settles the shard of the
+        # last get() and stays for compatibility: it reads a last-writer
+        # field a concurrent consumer could re-point. Both decrement the
+        # facade ledger: it is the join() authority.
+        key = self._shard_key(task) if task is not None else self._last_key
         if task is not None:
             self._shard_for(task).task_done()
         elif self._last is not None:
@@ -177,6 +190,7 @@ class _ShardedUserQueue:
         if self._unfinished <= 0:
             self._unfinished = 0
             self._drained.set()
+        self._bump_window(key, -1)
 
     def get_nowait(self) -> MessageTask:
         """Non-blocking pick (round-robin), for tests and drain helpers."""
@@ -223,6 +237,40 @@ class _ShardedUserQueue:
 
     async def join(self) -> None:
         await self._drained.wait()
+
+    async def join_window(self, window_id: str) -> None:
+        """Wait until this window has no queued or in-flight work (TASK-192).
+
+        The interactive keyboard waits for the question's own window only:
+        a foreign topic's undrained backlog must not delay it. The window
+        ledger shares the facade discipline of _unfinished, so a task
+        already extracted by the worker counts until its task_done lands.
+        Accepted edge (rare since AUTODELETE dead topics get new topics):
+        work enqueued under a superseded window id of the same thread is
+        foreign to this key, so a rebind mid-backlog can let the keyboard
+        overtake those few messages.
+        """
+        await self._window_drained_event(window_id or "").wait()
+
+    def _window_drained_event(self, key: str) -> asyncio.Event:
+        event = self._drained_by_window.get(key)
+        if event is None:
+            event = asyncio.Event()
+            if self._unfinished_by_window.get(key, 0) == 0:
+                event.set()
+            self._drained_by_window[key] = event
+        return event
+
+    def _bump_window(self, key: str, delta: int) -> None:
+        count = self._unfinished_by_window.get(key, 0) + delta
+        if count <= 0:
+            count = 0
+        self._unfinished_by_window[key] = count
+        event = self._window_drained_event(key)
+        if count == 0:
+            event.set()
+        else:
+            event.clear()
 
 
 _AnyUserQueue = _ShardedUserQueue | asyncio.Queue[MessageTask]
@@ -451,6 +499,20 @@ async def _send_tts_voice(
 def get_message_queue(user_id: int) -> "_ShardedUserQueue | None":
     """Get the message queue for a user (if exists)."""
     return _message_queues.get(user_id)
+
+
+async def join_window_or_all(queue: "_AnyUserQueue", window_id: str) -> None:
+    """Window-scoped join with a legacy fallback (TASK-192).
+
+    Sharded queues wait only the question's window; a plain asyncio.Queue
+    (test doubles and any legacy caller) has no window notion and keeps the
+    whole-queue join.
+    """
+    join_window = getattr(queue, "join_window", None)
+    if join_window is not None:
+        await join_window(window_id)
+    else:
+        await queue.join()
 
 
 def get_or_create_queue(client: TelegramClient, user_id: int) -> "_ShardedUserQueue":
@@ -1062,7 +1124,10 @@ async def _message_queue_worker(client: TelegramClient, user_id: int) -> None:
                     receipt.settle(outcome)
                 _record_content_delivery(user_id, retry_state.task)
                 _inflight_count -= 1
-                queue.task_done()
+                # Settle with the task object, not the no-arg form: the
+                # window ledger must follow the task's own key even if a
+                # concurrent consumer re-pointed the last-pick field.
+                queue.task_done(retry_state.task)
         except asyncio.CancelledError:
             logger.debug("Message queue worker cancelled for user %s", user_id)
             break

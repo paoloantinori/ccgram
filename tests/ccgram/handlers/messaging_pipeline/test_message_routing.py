@@ -174,7 +174,7 @@ async def test_interactive_dispatch_survives_never_draining_queue(bot, mock_deps
     mock_deps["hui"].return_value = True
     with patch.object(
         message_routing,
-        "_INTERACTIVE_QUEUE_JOIN_TIMEOUT_S",
+        "_INTERACTIVE_QUEUE_JOIN_WINDOW_TIMEOUT_S",
         0.05,
     ):
         await asyncio.wait_for(
@@ -191,6 +191,87 @@ async def test_interactive_dispatch_survives_never_draining_queue(bot, mock_deps
         )
     mock_deps["hui"].assert_called_once()
     mock_deps["eq"].assert_not_called()
+
+
+async def test_interactive_wait_ignores_foreign_window_backlog(bot, mock_deps):
+    """TASK-192: queued work of OTHER topics must not delay the keyboard.
+
+    The join before the interactive UI is window-scoped: a foreign window's
+    undrained backlog leaves the question's window empty, so the buttons
+    render immediately instead of waiting ~3 s per foreign message (or the
+    whole cap) while the sequential monitor dispatch is frozen.
+    """
+    from ccgram.handlers.messaging_pipeline import message_queue as mq
+    from ccgram.handlers.messaging_pipeline.message_task import ContentTask
+
+    queue = mq._ShardedUserQueue()
+    queue.put_nowait(
+        ContentTask(
+            window_id="@foreign",
+            parts=("undrained",),
+            thread_id=7,
+            delivery_receipts=(),
+        )
+    )
+    mock_deps["gmq"].return_value = queue
+    mock_deps["hui"].return_value = True
+    with patch.object(message_routing, "_INTERACTIVE_QUEUE_JOIN_WINDOW_TIMEOUT_S", 5.0):
+        await asyncio.wait_for(
+            handle_new_message(
+                _make_msg(
+                    text="?",
+                    content_type="tool_use",
+                    tool_name="AskUserQuestion",
+                    tool_use_id="t1",
+                ),
+                bot,
+            ),
+            timeout=2.0,
+        )
+    mock_deps["hui"].assert_called_once()
+    mock_deps["eq"].assert_not_called()
+
+
+async def test_interactive_wait_respects_same_window_backlog(bot, mock_deps):
+    """The question's OWN window still gates the keyboard, with the cap."""
+    from ccgram.handlers.messaging_pipeline import message_queue as mq
+    from ccgram.handlers.messaging_pipeline.message_task import ContentTask
+
+    queue = mq._ShardedUserQueue()
+    queue.put_nowait(
+        ContentTask(
+            window_id="@5",
+            parts=("mine",),
+            thread_id=42,
+            delivery_receipts=(),
+        )
+    )
+    mock_deps["gmq"].return_value = queue
+    mock_deps["hui"].return_value = True
+    with (
+        patch.object(
+            message_routing,
+            "_INTERACTIVE_QUEUE_JOIN_WINDOW_TIMEOUT_S",
+            0.05,
+        ),
+        patch.object(message_routing.logger, "warning") as warn,
+    ):
+        await asyncio.wait_for(
+            handle_new_message(
+                _make_msg(
+                    text="?",
+                    content_type="tool_use",
+                    tool_name="AskUserQuestion",
+                    tool_use_id="t1",
+                ),
+                bot,
+            ),
+            timeout=2.0,
+        )
+    mock_deps["hui"].assert_called_once()
+    # The warning proves the join actually waited on THIS window's work: a
+    # keying regression would return instantly and log nothing.
+    assert any("still draining" in str(call) for call in warn.call_args_list)
 
 
 async def test_interactive_tool_use_unhandled_falls_through(bot, mock_deps):

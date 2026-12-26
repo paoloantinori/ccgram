@@ -27,20 +27,32 @@ from ..interactive import (
 )
 from ..response_builder import build_response_parts
 from ..telegram_origin import consume_telegram_injection
-from .message_queue import enqueue_content_message, get_or_create_queue
+from .message_queue import (
+    enqueue_content_message,
+    get_or_create_queue,
+    join_window_or_all,
+)
 
 logger = structlog.get_logger()
 
 _MIN_THINKING_LENGTH = 20
 
-# This handler runs inline in the monitor's sequential dispatch, so an
-# unbounded queue.join() here freezes delivery for every session. Queue
-# counts cannot distinguish a send backing off from a wedged one (a single
-# queued item can retry for up to the 300s flood-control budget in
-# message_queue.py), so time is the only honest bound. Past this timeout we
-# accept a possible reorder of the interactive UI relative to queued
-# content, rather than stall monitor dispatch for every other session.
-_INTERACTIVE_QUEUE_JOIN_TIMEOUT_S = 90.0
+# This handler runs inline in the monitor's sequential dispatch, so the
+# pre-keyboard wait freezes delivery for every session; queue counts cannot
+# distinguish a send backing off from a wedged one (a single queued item
+# can retry for up to the 300s flood-control budget in message_queue.py),
+# so time is the only honest bound, and past it we accept a possible
+# reorder of the interactive UI rather than stall the dispatch.
+# The interactive keyboard must render after the question's own window has
+# delivered its queued messages, so buttons never overtake content the user
+# is still reading. The wait is window-scoped (TASK-192): a foreign topic's
+# backlog no longer delays it. The cap keeps the former 90 s value because
+# it now bounds only the question's OWN window, whose backlog it exists to
+# serialize: one flood-control backoff (retry budget 300 s) can consume it
+# whole, and cutting it would reintroduce the reorder on the exact window
+# the wait protects. The global dispatch stall shrinks anyway, because the
+# typical wait now covers one window's few messages, not the user's queue.
+_INTERACTIVE_QUEUE_JOIN_WINDOW_TIMEOUT_S = 90.0
 
 # One draft per session/topic. Provider updates are cumulative snapshots, not deltas.
 _DRAFT_TTL_SECONDS = 25.0
@@ -238,7 +250,10 @@ async def handle_new_message(msg: NewMessage, client: TelegramClient) -> None:  
             # in practice it only exits via cancellation (e.g. shutdown).
             queue = get_or_create_queue(client, user_id)
             try:
-                await asyncio.wait_for(queue.join(), _INTERACTIVE_QUEUE_JOIN_TIMEOUT_S)
+                await asyncio.wait_for(
+                    join_window_or_all(queue, window_id),
+                    _INTERACTIVE_QUEUE_JOIN_WINDOW_TIMEOUT_S,
+                )
             except asyncio.TimeoutError:
                 logger.warning(
                     "Delivery queue still draining before interactive UI; "
