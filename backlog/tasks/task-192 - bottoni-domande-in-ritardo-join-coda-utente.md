@@ -64,3 +64,31 @@ Vincoli da rispettare nel disegno:
 ## Note
 
 - Residuo collegato: TASK-188 (debito accettato di TASK-34: "per-window join scope or concurrent dispatch"). Questo task ne realizza la prima metà; aggiornare TASK-188 a lavoro finito.
+
+## Prova dal vivo (2026-12-26 sera, pilota hc Mac, post-deploy dev258)
+
+GO del maintainer eseguito: deploy su tutti e tre i ponti (bird, Mac
+produzione, Mac pilota) via contratto, extension verificata ovunque.
+Prova con due sessioni reali nel gruppo pilota (topic di carico 247/t10
+che genera paragrafi, topic domanda 250/t11 che chiama AskUserQuestion):
+
+- finestra decisiva (UTC): contenuto proprio della domanda 21:50:05,
+  21:50:14, 21:50:26, 21:50:29; CINQUE consegne del topic di carico
+  intrecciate nell'attesa (21:50:11, :18, :20, :23; 535+2960+2803+455
+  char); "Sending interactive UI" per t11 alle 21:50:30. La bottoniera
+  segue il contenuto proprio della finestra giusta e ignora il traffico
+  altrui, che nel vecchio codice teneva la coda utente mai vuota.
+- anche il round-robin fra i due topic e' visibile intrecciato: sano.
+- Una bottoniera reale con opzioni resta in attesa nel topic "prova 192
+  domanda": il maintainer puo' risponderla dal telefono come prova finale
+  di usabilita'.
+
+Rilievo collaterale scoperto montando la prova (grave per il flip, da
+curare): gli hook dei terminali hc del pilota scrivono sulla session map
+di PRODUZIONE (~/.ccgram) perche' il daemon hc del Mac non porta
+CCGRAM_DIR nell'ambiente che re-inietta nei terminali. Effetto visto: il
+pilota va in "Timed out waiting for session_map entry" alla prima
+consegna e l'input pendente si perde finche' qualcuno non cura la mappa
+(oggi fatto a mano, con backup). E' il gemello operativo del gate (8)
+del TASK-72: prima del flip serve CCGRAM_DIR nel daemon hc del Mac (o
+l'hook pilot-side), pena la perdita del primo input di ogni sessione.
