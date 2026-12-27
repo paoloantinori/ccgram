@@ -51,3 +51,9 @@ Resta:
 Il lavoro è il TASK-240 del backlog di local_ai sul Mac, scritto da una sessione fable di local_ai il 19/12. Corregge un incidente reale del ponte di produzione (17/12 dalle 20:38 CET per oltre tre ore, recidiva il 19/12 per oltre due ore): quando due pane herdr riportano lo stesso agent_session, il listing va in quarantena e `window_snapshot` nega la conferma a QUALSIASI finestra, quindi ogni messaggio di ogni topic rimbalza con "Could not reach the multiplexer". La modifica conferma come presenti i target fuori dalla quarantena anche a listing incompleto e riduce il warning a uno per cambio di stato. Secondo la nota di quel task: 3 test nuovi, suite verde il 19/12, review fatta, mai committata né deployata, in attesa del via del maintainer. Residui dichiarati là: il polling di stato e la riconciliazione del monitor restano sospesi per tutti i topic durante una quarantena; il messaggio al topic in quarantena non nomina ancora la causa.
 
 Decisione (delegata a fable dal maintainer con "scopri cos'è e decidi dopo avere chiarito"): si integra. Affidato a zai: riportare 5f793be6 su fork/main attuale, gate completi, push; deploy solo con il GO del maintainer. In coda dopo il punto (8 bis) di TASK-72 e la PR upstream, prima dei residui minori.
+
+## Nota di trasparenza (2026-12-27 sera, duplicata dal file inglese)
+
+Il commit 2a07ce94 e' entrato su fork/main prima dei gate (batteria in
+corso al momento del push). Verifica indipendente di fable: invariante
+ok, ruff/pyright/test verdi. Gate retroattivi puliti.
