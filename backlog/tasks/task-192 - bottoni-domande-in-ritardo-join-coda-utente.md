@@ -73,9 +73,10 @@ Prova con due sessioni reali nel gruppo pilota (topic di carico 247/t10
 che genera paragrafi, topic domanda 250/t11 che chiama AskUserQuestion):
 
 - finestra decisiva (UTC): contenuto proprio della domanda 21:50:05,
-  21:50:14, 21:50:26, 21:50:29; CINQUE consegne del topic di carico
+  21:50:14, 21:50:26, 21:50:29; QUATTRO consegne del topic di carico
   intrecciate nell'attesa (21:50:11, :18, :20, :23; 535+2960+2803+455
-  char); "Sending interactive UI" per t11 alle 21:50:30. La bottoniera
+  char; la quinta, 21:49:17, precede il contenuto della domanda); "Sending
+  interactive UI" per t11 alle 21:50:30. La bottoniera
   segue il contenuto proprio della finestra giusta e ignora il traffico
   altrui, che nel vecchio codice teneva la coda utente mai vuota.
 - anche il round-robin fra i due topic e' visibile intrecciato: sano.
@@ -92,3 +93,14 @@ consegna e l'input pendente si perde finche' qualcuno non cura la mappa
 (oggi fatto a mano, con backup). E' il gemello operativo del gate (8)
 del TASK-72: prima del flip serve CCGRAM_DIR nel daemon hc del Mac (o
 l'hook pilot-side), pena la perdita del primo input di ogni sessione.
+
+## Issue upstream (2026-12-27)
+
+Aperta: alexei-led/ccgram#432 (interactive prompts wait for the whole
+per-user queue). Verifiche prima dell'apertura: upstream/main fermo a
+ce4c307a con lo stesso codice, nessun fix; scansione duplicati fresca di
+issue E PR aperte (niente sul tema; la PR #263 fusa era il tetto, gia'
+noto); skeptic su tutte le affermazioni portanti del testo: 5/5 CONFERMATI
+(i numeri ricalcolati dal log grezzo in modo indipendente dal verifier);
+correzione accolta: le consegne straniere intrecciate sono quattro, non
+cinque (sopra). PR solo se il maintainer upstream vuole la direzione.
