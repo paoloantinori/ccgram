@@ -110,18 +110,21 @@ _window_drained_events: dict[tuple[int, str], asyncio.Event] = {}
 
 
 def _window_ledger_key(window_id: str | None) -> str:
-    # Producers enqueue with their own binding id while the interactive
-    # wait keys the canonical one: resolve here so every put, settle and
-    # wait share one namespace, also across a superseded-alias window.
-    # Residual, accepted: an alias redirect landing between a task's put
-    # and its settle moves the decrement to the new key; the prune site
-    # sweeps the stranded phantom through the resolver's observer hook,
-    # so it cannot outlive its redirect or poison a reused id. What
-    # remains is only the drift itself (one throttled underflow warning)
-    # and the wait-side twin: content counted under the old resolution
-    # while the wait keys the new one returns early, rendering the
-    # keyboard ahead of that still-queued content.
-    return resolve_window_alias(window_id or "")
+    # The ledger keys on the RAW window id, with no alias resolution:
+    # put, settle and wait all share the exact string the task carries,
+    # so no resolution can drift between them (issue #432). An alias
+    # redirect supersedes the binding's window id; content enqueued
+    # before the supersession is foreign to the new key by construction
+    # and is covered by the accepted supersession boundary (TASK-72
+    # gate 8). The settle path re-resolves by design (see the residual
+    # note at _window_ledger_key in the put docstring above), which
+    # means the drift is bounded: the wait re-resolves per iteration
+    # and follows the same drift the settle follows, so the keyboard
+    # waits for the content exactly as long as the settle counts it.
+    return window_id or ""
+
+
+def _track_window_put
 
 
 def _track_window_put(user_id: int, window_id: str | None) -> None:

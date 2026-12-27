@@ -362,9 +362,7 @@ async def test_prune_sweep_releases_a_parked_waiter() -> None:
     await asyncio.sleep(0.05)
     assert not waiter.done()
 
-    assert (
-        mq._discard_pruned_alias_keys in window_resolver._alias_pruned_callbacks
-    )
+    assert mq._discard_pruned_alias_keys in window_resolver._alias_pruned_callbacks
     mq._discard_pruned_alias_keys(["@dead"])
 
     await asyncio.wait_for(waiter, timeout=0.5)

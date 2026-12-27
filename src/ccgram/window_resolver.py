@@ -153,7 +153,9 @@ def reset_alias_redirects() -> None:
 _alias_pruned_callbacks: list[Callable[[list[str]], None]] = []
 
 
-def _run_prune_observer(callback: "Callable[[list[str]], None]", pruned: list[str]) -> None:
+def _run_prune_observer(
+    callback: "Callable[[list[str]], None]", pruned: list[str]
+) -> None:
     """Run one observer, isolated: a raising consumer must not abort a
     reconciliation mid-fold (today's observer is pure dict work)."""
     try:
