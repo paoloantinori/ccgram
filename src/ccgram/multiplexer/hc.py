@@ -43,6 +43,7 @@ from pathlib import Path
 
 import structlog
 
+from ..utils import ccgram_dir
 from ..hc_targets import (
     HC_CREATION_LABEL_KEY,
     HC_NAME_LABEL_KEY,
@@ -1183,13 +1184,21 @@ class HcManager:
         """Run ``terminal.run`` once (retrying a name-blaming refusal unnamed)."""
 
         def params(named: str | None) -> dict[str, object]:
+            # TASK-72 gate 8 bis: carry this bridge's CCGRAM_DIR into every
+            # terminal it creates, so the hooks inside write to THIS bridge's
+            # session map regardless of the daemon's own environment. The
+            # env passed to terminal.run prevails over the daemon's
+            # re-injected environment for new keys (verified live 2026-12-27).
             request: dict[str, object] = {
                 "line": line,
                 "cwd": cwd,
                 "labels": {HC_CREATION_LABEL_KEY: "1"},
                 "no_notify": True,
                 "rm": True,
-                "env": dict(IDENTITY_SCRUB_ENV),
+                "env": {
+                    **IDENTITY_SCRUB_ENV,
+                    "CCGRAM_DIR": str(ccgram_dir()),
+                },
             }
             if named:
                 request["name"] = named

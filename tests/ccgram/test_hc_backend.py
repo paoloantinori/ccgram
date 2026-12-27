@@ -867,7 +867,10 @@ class TestCreateTopicTarget:
         assert params["labels"] == {"ccgram": "1"}
         assert params["no_notify"] is True
         assert params["rm"] is True
-        assert params["env"] == IDENTITY_SCRUB_ENV
+        # TASK-72 gate 8 bis: the creation env carries this bridge's
+        # CCGRAM_DIR so hooks write to the right session map.
+        assert set(params["env"]) == set(IDENTITY_SCRUB_ENV) | {"CCGRAM_DIR"}
+        assert params["env"]["CCGRAM_DIR"]  # present and non-empty
 
     async def test_workspace_refusal(self, tmp_path) -> None:
         fake = FakeHc()
