@@ -225,19 +225,31 @@ async def wait_window_drained(user_id: int, window_id: str | None) -> None:
     its own topic's already-queued messages, without waiting for the
     user's other topics (issue #432).
     """
-    key = _window_ledger_key(window_id)
-    # Loop with a count re-check: the done side pops the event before
+    # Loop with a count re-check and a per-iteration key re-resolve: the done side pops the event before
     # setting it, so a put landing between the settle and this waiter's
     # resumption finds no event to clear. Without the re-check the waiter
     # would wake from the already-set event while fresh work is still
     # outstanding (the stdlib Queue.join this replaces is immune because
     # its put clears the finished event and join loops on the count).
-    while _window_unfinished.get(user_id, {}).get(key, 0) > 0:
+    while True:
+        key = _window_ledger_key(window_id)
+        if _window_unfinished.get(user_id, {}).get(key, 0) == 0:
+            return
         event = _window_drained_events.get((user_id, key))
         if event is None:
             event = asyncio.Event()
             _window_drained_events[(user_id, key)] = event
-        await event.wait()
+        try:
+            await event.wait()
+        except asyncio.CancelledError:
+            # A timed-out or cancelled waiter leaves its event ownerless;
+            # drop it unless a fresh put or another waiter still needs it.
+            if (
+                _window_unfinished.get(user_id, {}).get(key, 0) == 0
+                and _window_drained_events.get((user_id, key)) is event
+            ):
+                _window_drained_events.pop((user_id, key), None)
+            raise
 
 
 _queue_workers: dict[int, asyncio.Task[None]] = {}
