@@ -91,6 +91,7 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
             ["part one"],
             thread_id=42,
             content_type="text",
+            chat_id=-100,
         )
         await mq.enqueue_content_message(
             client,
@@ -99,6 +100,7 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
             ["part two"],
             thread_id=42,
             content_type="text",
+            chat_id=-100,
         )
         await asyncio.wait_for(mq.wait_window_drained(100, "@mine"), timeout=2.0)
         assert mq._window_unfinished.get(100, {}).get("@mine", 0) == 0
@@ -296,6 +298,7 @@ async def test_real_same_window_enqueue_delays_the_keyboard(monkeypatch) -> None
     finally:
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
+        mq._window_underflow_log_last_at.clear()
         await mq.shutdown_workers(drain_timeout=0.1)
 
 

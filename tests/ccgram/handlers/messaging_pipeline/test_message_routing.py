@@ -198,6 +198,7 @@ async def test_interactive_dispatch_survives_never_draining_queue(bot, mock_deps
         # next test's event clear() crosses loops.
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
+        mq._window_underflow_log_last_at.clear()
 
 
 async def test_interactive_tool_use_unhandled_falls_through(bot, mock_deps):

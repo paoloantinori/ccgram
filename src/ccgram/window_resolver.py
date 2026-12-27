@@ -128,13 +128,32 @@ def _prune_stale_alias_redirects(active_aliases: set[str]) -> None:
             protected.add(current)
             current = _alias_redirects[current]
     stale = [key for key in _alias_redirects if key not in protected]
-    for key in stale[:-_MAX_STALE_ALIAS_REDIRECTS]:
+    pruned = stale[:-_MAX_STALE_ALIAS_REDIRECTS]
+    for key in pruned:
         _alias_redirects.pop(key, None)
+    for callback in _alias_pruned_callbacks:
+        callback(pruned)
 
 
 def reset_alias_redirects() -> None:
     """Drop every recorded redirect — only for tests."""
     _alias_redirects.clear()
+
+
+# Prune observers: consumers keyed by window id (e.g. the delivery
+# ledger) register here to drop state stranded on a pruned alias. The
+# resolver stays consumer-free; callbacks are fire-and-forget.
+_alias_pruned_callbacks: list[Callable[[list[str]], None]] = []
+
+
+def on_aliases_pruned(callback: "Callable[[list[str]], None]") -> None:
+    """Register a prune observer; it receives the pruned key list."""
+    _alias_pruned_callbacks.append(callback)
+
+
+def reset_alias_pruned_callbacks() -> None:
+    """Drop every observer; only for tests."""
+    _alias_pruned_callbacks.clear()
 
 
 _NO_DEFAULT = object()

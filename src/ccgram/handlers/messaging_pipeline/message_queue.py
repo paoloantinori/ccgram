@@ -35,7 +35,7 @@ from ...telegram_rate_limiter import retry_after_seconds
 from .. import topic_pause
 from ...thread_router import thread_router
 from ...topic_state_registry import topic_state
-from ...window_resolver import resolve_window_alias
+from ...window_resolver import on_aliases_pruned, resolve_window_alias
 from ...multiplexer.window_liveness import is_window_live, reset_window_liveness
 from ...utils import task_done_callback
 from ...tts import TtsSynthesisError, get_synthesizer, prepare_tts_text
@@ -125,7 +125,10 @@ def _window_ledger_key(window_id: str | None) -> str:
     # "Question window still draining" until the process restarts. The
     # chain (mid-task redirect AND prune AND id reuse) is rare and the
     # warning names the window; the sweep belongs in the prune site if it
-    # ever bites, which needs a core-to-handlers signal this PR does not
+    # prune site now sweeps the ledger through the resolver's observer
+    # hook, so the phantom cannot outlive its redirect; what remains is
+    # only the put-to-settle drift itself (throttled underflow warning)
+    # and the wait-side early-keyboard twin above.
     # add.
     return resolve_window_alias(window_id or "")
 
@@ -147,6 +150,30 @@ def _track_window_put(user_id: int, window_id: str | None) -> None:
 
 
 _window_underflow_log_last_at: dict[tuple[int, str], float] = {}
+
+
+def _discard_pruned_alias_keys(pruned: list[str]) -> None:
+    """Drop ledger state stranded on pruned aliases (observer hook).
+
+    A redirect landing between a task's put and its settle leaves a
+    phantom count on the dead key; when the resolver prunes that alias,
+    this sweep removes the phantom so a later id reuse cannot inherit
+    it. Waiters, if any, are released: the key is dead by definition.
+    """
+    dead = set(pruned)
+    if not dead:
+        return
+    for user_id in list(_window_unfinished):
+        bucket = _window_unfinished[user_id]
+        for key in [k for k in bucket if k in dead]:
+            bucket.pop(key, None)
+            _window_drained_events.pop((user_id, key), None)
+            _window_underflow_log_last_at.pop((user_id, key), None)
+        if not bucket:
+            _window_unfinished.pop(user_id, None)
+
+
+on_aliases_pruned(_discard_pruned_alias_keys)
 _WINDOW_UNDERFLOW_LOG_COOLDOWN_S = 30.0
 
 
@@ -196,12 +223,6 @@ async def wait_window_drained(user_id: int, window_id: str | None) -> None:
     user's other topics (issue #432).
     """
     key = _window_ledger_key(window_id)
-    if _window_unfinished.get(user_id, {}).get(key, 0) == 0:
-        return
-    event = _window_drained_events.get((user_id, key))
-    if event is None:
-        event = asyncio.Event()
-        _window_drained_events[(user_id, key)] = event
     # Loop with a count re-check: the done side pops the event before
     # setting it, so a put landing between the settle and this waiter's
     # resumption finds no event to clear. Without the re-check the waiter
