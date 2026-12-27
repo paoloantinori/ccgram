@@ -1,6 +1,6 @@
 # Task 62: verify-backoff backport strip discipline
 
-Status: open (proposta al maintainer con raccomandazione, vedi coda)
+Status: Done (COMPOSE approvato dal maintainer il 2026-12-26, vedi coda)
 
 ## Context
 
