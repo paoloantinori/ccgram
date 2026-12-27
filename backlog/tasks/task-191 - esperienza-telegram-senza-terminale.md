@@ -103,3 +103,7 @@ cartella ricordata, ricade nel menu (test wired di regressione incluso).
 ## Stato al 2026-12-27 sera: cosa resta
 
 La lista "Cosa manca per chiudere" sopra è superata in due punti: il punto 3 è fatto (bird gira dev263 dalle 12:16 CET del 27/12, quindi contiene f0fb3fd2 e 98d5ad60) e il tocco del punto 1 è stato eseguito dall'agente nel gruppo pilota il 26/12. Restano solo due giudizi del maintainer: una prova dal proprio telefono dei bottoni di dialogo e il parere sul menu nuovo in uso reale. Con quei due il task si chiude e sblocca il criterio 1 di TASK-77.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Menu nuovo (Gap A): "va bene così". Gap A è chiuso. Resta solo la prova dei bottoni di dialogo dal telefono del maintainer; fino ad allora nessun lavoro su questo task.

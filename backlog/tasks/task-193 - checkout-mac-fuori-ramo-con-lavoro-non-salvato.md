@@ -1,7 +1,7 @@
 ---
 id: TASK-193
 title: Checkout del Mac fuori ramo con lavoro non salvato: il deploy standard non funziona più
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-27 19:20'
 updated_date: '2026-12-27 19:20'
@@ -32,3 +32,16 @@ Cosa fare del lavoro "positive presence": integrarlo (va riportato su `fork/main
 - Sul Mac: salvare le modifiche in un commit sul loro ramo (o scartarle se così deciso, solo con conferma esplicita), poi rimettere il checkout su `fork/main` allineato a `origin/fork/main`.
 - Verificare che `ccgram-bridge-deploy.sh --mac` torni a funzionare e che la ricevuta di uv punti di nuovo al checkout vero.
 - Valutare se lo script debba rifiutarsi di procedere quando il checkout del Mac non è su `fork/main` o è sporco, invece di fare pull nel ramo sbagliato in silenzio.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Parcheggiare il lavoro, scoprire cos'è e decidere dopo; rimettere il checkout su fork/main; aggiungere la protezione allo script.
+
+Fatto da fable il 27/12:
+- Le modifiche sono ora nel commit 5f793be6 sul ramo `task-240-positive-presence`, pubblicato sul fork (`mine`). La copia in `backlog/drafts/` resta.
+- Il checkout del Mac è di nuovo su `fork/main`, pulito e allineato a `origin/fork/main` (c9a6c466 al momento del controllo).
+- `ccgram-bridge-deploy.sh` (cc-config cfbbc7b) ora rifiuta il passo `--mac` se il checkout non è su `fork/main` o ha modifiche non salvate. Provati entrambi i rami del controllo sul Mac vero: passa sul checkout sano, rifiuta con un ramo diverso.
+
+Resta:
+- Chiarire origine e scopo del lavoro, poi la decisione finale del maintainer (integrare o scartare).
+- La ricevuta di uv sul Mac punta ancora a `/tmp/ccgram-deploy-clean`: si corregge da sola al prossimo deploy fatto con lo script standard, da verificare in quell'occasione.

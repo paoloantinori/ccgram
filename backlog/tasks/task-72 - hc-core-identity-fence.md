@@ -80,3 +80,7 @@ nascono coerenti col backend hc dal primo avvio.
 - (12) Al flip i 17-24 topic restano muti ma non cancellati; il rischio
   autodelete nasce solo se qualcuno li slega a mano (orphan sweeper, TTL 14
   giorni). Non slegare a mano.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Il punto (8 bis), cioè gli hook del pilota che scrivono nella session map di produzione sul Mac, va corretto subito, senza aspettare la preparazione del flip. Implementazione affidata a zai il 27/12.

@@ -56,3 +56,7 @@ il piu' probabile a farsi sentire con l'uso intenso del pilota.
 ## Aggiornamento 2026-12-27 (TASK-192)
 
 La prima metà del punto 1 è realizzata: con f8a2e84c la join prima della bottoniera aspetta solo la coda della finestra della domanda, non quella di tutti i topic dell'utente. Resta come residuo accettato la seconda metà (dispatch concorrente): durante l'attesa della propria finestra il monitor continua a non distribuire gli altri messaggi.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Tutti i residui minori aperti (188, 189, 190, 63, 64, 67, 70, 71) vanno fatti da zai in ordine di priorità, dopo la correzione del punto (8 bis) di TASK-72.

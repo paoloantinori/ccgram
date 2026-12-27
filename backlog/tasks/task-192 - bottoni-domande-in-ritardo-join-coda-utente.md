@@ -108,3 +108,7 @@ cinque (sopra). PR solo se il maintainer upstream vuole la direzione.
 ## Stato al 2026-12-27 sera: cosa resta
 
 Fix f8a2e84c in esecuzione su tutti e tre i ponti (bird dev263 dalle 12:16 CET del 27/12, Mac produzione e Mac pilota dev258 dal 26/12 sera; i commit fra 258 e 263 sono solo documentazione). Restano: (1) la conferma d'uso del maintainer dal telefono, cioè rispondere a una bottoniera vera mentre altri topic consegnano; (2) la risposta del maintainer upstream alla issue #432 (aperta, zero commenti al 27/12 18:52 CET), da cui dipende la PR; il ramo pr/interactive-join-window è già pubblicato sul fork. A conferma d'uso ricevuta il task si chiude lato fork e la parte upstream resta tracciata qui.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Aprire subito la PR upstream, senza aspettare risposta alla issue #432. La prova dal telefono del maintainer resta da fare: nessun'altra azione lato fork fino ad allora.

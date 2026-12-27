@@ -171,3 +171,7 @@ Criteri: 2a, 2b (monitor 99), 2d e 3 verdi; 4 verde sull'ultima tornata. Restano
 - Decisione del maintainer sul monitor kuma 101 (mcp-watchdog): alzare la tolleranza (retry 120 o maxretries 3) oppure accettare la notifica a ogni boot. Non ha un task proprio: la configurazione vive fuori da questo repo, questa riga e' il suo promemoria.
 
 Il verdetto resta sospeso finche' i primi due punti non sono chiusi.
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Criterio 2c: il maintainer aspetta il prossimo riavvio naturale del Mac, nessun riavvio apposta. Il criterio 1 è a metà: menu approvato (TASK-191), manca la prova dei bottoni di dialogo.

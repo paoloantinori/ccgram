@@ -142,3 +142,7 @@ if still above 5%, the residual is the 1s polling model itself
 - The measurement method is recorded here so the number stays
   explainable (see the explain-the-number principle: what limits the
   cost, what the new cost is, why).
+
+## Decisione del maintainer (2026-12-27 sera)
+
+Rimandato: non è il momento. Nessun lavoro finché il maintainer non lo riapre.
