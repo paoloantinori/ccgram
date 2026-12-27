@@ -171,12 +171,17 @@ def _track_window_done(user_id: int, window_id: str | None) -> None:
     remaining = max(0, previous - 1)
     if remaining == 0:
         counts.pop(key, None)
+        if not counts:
+            # The user bucket dies with its last window.
+            _window_unfinished.pop(user_id, None)
         event = _window_drained_events.pop((user_id, key), None)
         if event is not None:
             event.set()
-        if previous > 0:
-            # Keep a just-recorded underflow stamp: popping it here would
-            # neuter the cooldown in the same call that wrote it.
+        stamp = _window_underflow_log_last_at.get((user_id, key))
+        if stamp is not None and now - stamp > _WINDOW_UNDERFLOW_LOG_COOLDOWN_S:
+            # The stamp ages out with the cooldown it enforces: a legit
+            # drain must not reset it, or chronic misattribution
+            # interleaved with normal drains would log per-orphan.
             _window_underflow_log_last_at.pop((user_id, key), None)
     else:
         counts[key] = remaining
