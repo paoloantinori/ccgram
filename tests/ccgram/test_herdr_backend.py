@@ -1364,6 +1364,68 @@ async def test_duplicate_live_targets_are_quarantined_without_hiding_others() ->
     assert await manager.find_window_by_id(_target("other")) is not None
 
 
+async def test_a_safe_target_is_confirmed_present_while_others_are_quarantined() -> (
+    None
+):
+    """A duplicate pair must not make every other topic unreachable.
+
+    Absence from the safe subset is ambiguous while records are quarantined,
+    presence in it is not: that pane is live whatever the duplicates are. The
+    quarantined target and a target that is simply missing both stay unknown.
+    """
+    from ccgram.multiplexer.reconciliation import window_presence, window_snapshot
+
+    duplicate = _agent(pane_id="w9:p1", tab_id="w9:t1", value="same")
+    unrelated = _agent(pane_id="w9:p2", tab_id="w9:t2", value="other")
+    manager = _manager(_live_fake(duplicate, duplicate, unrelated))
+
+    confirmed, window = await window_snapshot(_target("other"), manager)
+    assert confirmed is True
+    assert window is not None and window.window_id == _target("other")
+    assert await window_presence(_target("other"), manager) is True
+
+    assert await window_snapshot(_target("same"), manager) == (False, None)
+    assert await window_presence(_target("same"), manager) is None
+    assert await window_snapshot(_target("gone"), manager) == (False, None)
+    assert await window_presence(_target("gone"), manager) is None
+
+
+async def test_quarantine_is_logged_once_per_change_not_once_per_listing() -> None:
+    from structlog.testing import capture_logs
+
+    duplicate = _agent(pane_id="w9:p1", tab_id="w9:t1", value="same")
+    unrelated = _agent(pane_id="w9:p2", tab_id="w9:t2", value="other")
+    manager = _manager(_live_fake(duplicate, duplicate, unrelated))
+
+    with capture_logs() as logs:
+        for _ in range(3):
+            assert await manager.list_windows_for_reconciliation() is None
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [entry["event"] for entry in warnings] == [
+        "quarantining ambiguous Herdr agent records"
+    ]
+
+
+async def test_a_different_quarantine_with_the_same_counts_is_logged_again() -> None:
+    from structlog.testing import capture_logs
+
+    first = _agent(pane_id="w9:p1", tab_id="w9:t1", value="first")
+    second = _agent(pane_id="w9:p2", tab_id="w9:t2", value="second")
+    manager = _manager(_live_fake(first, first))
+
+    with capture_logs() as logs:
+        await manager.list_windows_for_reconciliation()
+        manager._run = _manager(_live_fake(second, second))._run
+        await manager.list_windows_for_reconciliation()
+        manager._run = _manager(_live_fake(second))._run
+        await manager.list_windows_for_reconciliation()
+    assert [entry["event"] for entry in logs if entry["log_level"] != "debug"] == [
+        "quarantining ambiguous Herdr agent records",
+        "quarantining ambiguous Herdr agent records",
+        "Herdr agent records are no longer quarantined",
+    ]
+
+
 async def test_distinct_targets_on_one_pane_are_quarantined() -> None:
     first = _agent(pane_id="w9:p1", tab_id="w9:t1", value="first")
     second = _agent(pane_id="w9:p1", tab_id="w9:t1", value="second")

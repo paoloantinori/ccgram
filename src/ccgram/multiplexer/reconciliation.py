@@ -63,6 +63,11 @@ def _backend_window_id_validator(backend: object) -> Callable[[str], bool] | Non
     return None
 
 
+class _PositivePresenceLookup(Protocol):
+    async def confirm_window_present(self, window_id: str) -> WindowRef | None:
+        """The ref when the window is certainly live, else None (cannot say)."""
+
+
 def _window_id_is_in_backend_namespace(backend: object, window_id: str) -> bool | None:
     """Return True only when a production backend recognizes *window_id*.
 
@@ -142,12 +147,28 @@ def _resolve_backend(backend: object | None) -> object:
     return backend
 
 
+def _async_backend_method(backend: object, name: str) -> bool:
+    """Whether the backend's type defines *name* as a coroutine method.
+
+    getattr_static, because it reads the type without running __getattr__: a
+    test double that generates attributes on demand would otherwise pass.
+    """
+    return inspect.iscoroutinefunction(
+        inspect.getattr_static(type(backend), name, None)
+    )
+
+
 def _targeted_presence_probe(backend: object) -> _TargetedPresenceProbe | None:
     """Return the backend's authoritative targeted probe, when it has one."""
-    if inspect.iscoroutinefunction(
-        inspect.getattr_static(type(backend), "window_exists", None)
-    ):
+    if _async_backend_method(backend, "window_exists"):
         return cast("_TargetedPresenceProbe", backend)
+    return None
+
+
+def _positive_presence_lookup(backend: object) -> _PositivePresenceLookup | None:
+    """Return the backend's lookup that can prove presence but not absence."""
+    if _async_backend_method(backend, "confirm_window_present"):
+        return cast("_PositivePresenceLookup", backend)
     return None
 
 
@@ -178,7 +199,12 @@ async def window_snapshot(
 
     windows = await list_windows_for_reconciliation(backend)
     if windows is None:
-        return False, None
+        # An incomplete listing cannot say a window is gone, but a backend may
+        # still be able to say one is there. Without this, one ambiguous pair
+        # of records makes every other window unreachable.
+        lookup = _positive_presence_lookup(backend)
+        present = await lookup.confirm_window_present(window_id) if lookup else None
+        return present is not None, present
     window = next((w for w in windows if w.matches(window_id)), None)
     if prober is not None and window is None:
         return False, None

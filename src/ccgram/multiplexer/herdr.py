@@ -484,6 +484,7 @@ class HerdrManager:
         self._binary = shutil.which(binary) or binary
         self._run: HerdrRunner = runner or self._socket_run
         self._open_stream: HerdrStreamOpener = stream_opener or self._default_stream
+        self._logged_quarantine: object = (0, frozenset())
 
     async def _default_stream(
         self, subscriptions: Sequence[Mapping[str, object]]
@@ -720,22 +721,51 @@ class HerdrManager:
         if not isinstance(agents, list):
             raise HerdrMalformedRecordError("agent.list returned no agents list")
         records, malformed = _parse_agent_records(agents)
+        safe, duplicate_targets, duplicate_panes = _quarantine_ambiguous_records(
+            records
+        )
+        safe_ids = {id(record) for record in safe}
+        quarantined = frozenset(
+            (record.target_id, record.pane_id)
+            for record in records
+            if id(record) not in safe_ids
+        )
+        self._log_quarantine_change(
+            malformed, duplicate_targets, duplicate_panes, quarantined
+        )
+        complete = not (malformed or duplicate_targets or duplicate_panes)
+        return safe, complete
+
+    def _log_quarantine_change(
+        self,
+        malformed: int,
+        duplicate_targets: int,
+        duplicate_panes: int,
+        quarantined: frozenset[tuple[str, str]],
+    ) -> None:
+        """Log a quarantine when it starts, changes or clears, not per listing.
+
+        Every reconciliation read lists the agents, so a quarantine that lasts
+        hours would otherwise repeat the same warning thousands of times an
+        hour and bury whatever else the log has to say.
+        """
+        state = (malformed, quarantined)
+        if state == self._logged_quarantine:
+            return
+        self._logged_quarantine = state
         if malformed:
             logger.warning(
                 "quarantining malformed Herdr agent records",
                 malformed_record_count=malformed,
             )
-        safe, duplicate_targets, duplicate_panes = _quarantine_ambiguous_records(
-            records
-        )
         if duplicate_targets or duplicate_panes:
             logger.warning(
                 "quarantining ambiguous Herdr agent records",
                 duplicate_target_count=duplicate_targets,
                 duplicate_pane_count=duplicate_panes,
             )
-        complete = not (malformed or duplicate_targets or duplicate_panes)
-        return safe, complete
+        if not malformed and not quarantined:
+            logger.info("Herdr agent records are no longer quarantined")
 
     def target_id_for_live_record(self, record: Mapping[str, object]) -> str | None:
         """Return an opaque target for one structurally valid live record."""
@@ -1130,11 +1160,8 @@ class HerdrManager:
             records, complete = await self._agent_list_snapshot_checked()
             if not complete:
                 # Quarantined records are live panes missing from this subset,
-                # so it cannot answer what exists. Saying so beats handing back
-                # a listing whose gaps read as dead bindings.
-                logger.warning(
-                    "herdr agent.list incomplete; reporting liveness unknown"
-                )
+                # so it cannot answer what exists. Unknown beats handing back a
+                # listing whose gaps read as dead bindings.
                 return None
             return await self._project_live_refs(
                 records, include_internal=True, include_unlabeled=True
@@ -1157,6 +1184,14 @@ class HerdrManager:
             return next((ref for ref in refs if ref.window_id == window_id), None)
         except HerdrError:
             return None
+
+    async def confirm_window_present(self, window_id: str) -> WindowRef | None:
+        """The ref when *window_id* is listed live and unambiguous, else None.
+
+        ``None`` proves nothing: the target may be gone, quarantined, or the
+        listing may have failed.
+        """
+        return await self.find_window_by_id(window_id)
 
     # ── Guarded locator operations (private) ───────────────────────────
     # These receive a locator only from the fresh session guard above.
