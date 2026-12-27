@@ -152,10 +152,12 @@ async def test_real_foreign_enqueue_does_not_delay_the_keyboard(monkeypatch) -> 
     mq._queue_locks[100] = asyncio.Lock()
     monkeypatch.setattr(mq, "_is_ghost_window_task_at_enqueue", lambda _: False)
     monkeypatch.setattr(mq, "is_window_live", lambda _: True)
+    # The real enqueue would spawn a worker that drains the foreign task
+    # in milliseconds; pin the queue getter so the task stays queued
+    # forever, which is exactly the backlog the old queue.join() waited on.
+    monkeypatch.setattr(mq, "get_or_create_queue", lambda *_: mq._message_queues[100])
 
     client = MagicMock()
-    # No worker: the enqueued foreign task stays queued forever, which is
-    # exactly the backlog the old queue.join() waited on.
     landed = await mq.enqueue_content_message(
         client,
         100,

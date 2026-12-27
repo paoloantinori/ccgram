@@ -115,18 +115,26 @@ def _window_ledger_key(window_id: str | None) -> str:
     # wait share one namespace, also across a superseded-alias window.
     # Residual, accepted: an alias redirect landing between a task's put
     # and its settle moves the decrement to the new key, leaving a phantom
-    # count on the dead one (nobody waits on it) and one throttled
-    # underflow warning; the task dataclasses are frozen+slots, so
-    # capturing the key on the task itself has no cheap sound form.
+    # count on the dead one and one throttled underflow warning; the task
+    # dataclasses are frozen+slots, so capturing the key on the task has
+    # no cheap sound form. The phantom is not inert forever: the redirect
+    # is eventually pruned as stale and a tmux restart can reuse the id,
+    # so a question in the reused window would wait the cap once and log
+    # "Question window still draining" until the process restarts. The
+    # chain (mid-task redirect AND prune AND id reuse) is rare and the
+    # warning names the window; the sweep belongs in the prune site if it
+    # ever bites, which needs a core-to-handlers signal this PR does not
+    # add.
     return resolve_window_alias(window_id or "")
 
 
 def _track_window_put(user_id: int, window_id: str | None) -> str:
     """Count the work under the task's resolved key and return it.
 
-    The settle path must use the SAME key even if an alias redirect lands
-    in between: re-resolving at settle time would move the decrement to
-    the new key and leave a phantom count on the old one.
+    The settle path re-resolves the alias (see the accepted residual at
+    _window_ledger_key): a redirect landing between this put and its
+    settle moves the decrement to the new key and leaves the phantom
+    count the residual note describes.
     """
     key = _window_ledger_key(window_id)
     counts = _window_unfinished.setdefault(user_id, {})
