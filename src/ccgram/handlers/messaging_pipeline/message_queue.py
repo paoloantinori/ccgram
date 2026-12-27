@@ -128,8 +128,8 @@ def _window_ledger_key(window_id: str | None) -> str:
     return resolve_window_alias(window_id or "")
 
 
-def _track_window_put(user_id: int, window_id: str | None) -> str:
-    """Count the work under the task's resolved key and return it.
+def _track_window_put(user_id: int, window_id: str | None) -> None:
+    """Count the work under the task's resolved key.
 
     The settle path re-resolves the alias (see the accepted residual at
     _window_ledger_key): a redirect landing between this put and its
@@ -142,7 +142,6 @@ def _track_window_put(user_id: int, window_id: str | None) -> str:
     event = _window_drained_events.get((user_id, key))
     if event is not None:
         event.clear()
-    return key
 
 
 _window_underflow_log_last_at: dict[tuple[int, str], float] = {}

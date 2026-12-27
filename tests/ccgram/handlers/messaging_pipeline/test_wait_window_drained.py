@@ -209,3 +209,80 @@ async def test_real_foreign_enqueue_does_not_delay_the_keyboard(monkeypatch) -> 
         # The deliberately never-settled foreign task would otherwise
         # stall the shutdown drain for the full 10 s default.
         await mq.shutdown_workers(drain_timeout=0.1)
+
+
+async def test_real_same_window_enqueue_delays_the_keyboard(monkeypatch) -> None:
+    """Wired regression cover (issue #432): the question's OWN window gates.
+
+    Deleting the _track_window_put call inside enqueue_content_message
+    leaves every other test green and regresses to an instant keyboard
+    overtaking same-window queued content; this fails in that world.
+    """
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from ccgram.handlers.messaging_pipeline import message_routing
+    from tests.ccgram.handlers.messaging_pipeline.test_message_routing import _make_msg
+
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+    mq._message_queues.clear()
+    mq._queue_workers.clear()
+    mq._queue_locks.clear()
+    mq._message_queues[100] = asyncio.Queue()
+    mq._queue_locks[100] = asyncio.Lock()
+    monkeypatch.setattr(mq, "_is_ghost_window_task_at_enqueue", lambda _: False)
+    monkeypatch.setattr(mq, "is_window_live", lambda _: True)
+    monkeypatch.setattr(mq, "get_or_create_queue", lambda *_: mq._message_queues[100])
+
+    client = MagicMock()
+    # Same window as the question, worker pinned away: stays queued.
+    landed = await mq.enqueue_content_message(
+        client,
+        100,
+        "@5",
+        ("own window work",),
+        thread_id=42,
+        content_type="text",
+    )
+    assert landed is True
+    try:
+        with (
+            patch.object(
+                message_routing, "handle_interactive_ui", new_callable=AsyncMock
+            ) as hui,
+            patch.object(
+                message_routing,
+                "_INTERACTIVE_WINDOW_DRAIN_TIMEOUT_S",
+                0.05,
+            ),
+            patch.object(
+                message_routing.session_query,
+                "find_users_for_session",
+                lambda _sid: [(100, "@5", 42, -100)],
+            ),
+            patch.object(
+                message_routing,
+                "get_or_create_queue",
+                lambda *_: mq._message_queues[100],
+            ),
+        ):
+            hui.return_value = True
+            await asyncio.wait_for(
+                message_routing.handle_new_message(
+                    _make_msg(
+                        text="?",
+                        content_type="tool_use",
+                        tool_name="AskUserQuestion",
+                        tool_use_id="t1",
+                    ),
+                    client,
+                ),
+                timeout=2.0,
+            )
+            # The cap fired: the same-window work never settled.
+            hui.assert_called_once()
+            assert mq._window_unfinished.get(100, {}).get("@5", 0) == 1
+    finally:
+        mq._window_unfinished.clear()
+        mq._window_drained_events.clear()
+        await mq.shutdown_workers(drain_timeout=0.1)
