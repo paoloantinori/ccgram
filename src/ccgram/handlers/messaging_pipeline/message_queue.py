@@ -177,10 +177,18 @@ def _track_window_done(user_id: int, window_id: str | None) -> None:
     counts = _window_unfinished.setdefault(user_id, {})
     previous = counts.get(key, 0)
     now = time.monotonic()
+    stamp = _window_underflow_log_last_at.get((user_id, key))
     if (
-        previous <= 0
-        and now - _window_underflow_log_last_at.get((user_id, key), 0.0)
-        > _WINDOW_UNDERFLOW_LOG_COOLDOWN_S
+        stamp is not None
+        and now - stamp > _WINDOW_UNDERFLOW_LOG_COOLDOWN_S
+        and previous > 0
+    ):
+        # A stale stamp on a key that drained long ago ages out here too,
+        # so the dict cannot accumulate one entry per ever-underflowed key.
+        _window_underflow_log_last_at.pop((user_id, key), None)
+        stamp = None
+    if previous <= 0 and (
+        stamp is None or now - stamp > _WINDOW_UNDERFLOW_LOG_COOLDOWN_S
     ):
         # The design rests on balance: a settle without a matching put is
         # a bug worth seeing, not silently clamping away. Cooldown so a
