@@ -124,9 +124,6 @@ def _window_ledger_key(window_id: str | None) -> str:
     return window_id or ""
 
 
-def _track_window_put
-
-
 def _track_window_put(user_id: int, window_id: str | None) -> None:
     """Count the work under the task's resolved key.
 
