@@ -116,21 +116,16 @@ def _window_ledger_key(window_id: str | None) -> str:
     # redirect supersedes the binding's window id; content enqueued
     # before the supersession is foreign to the new key by construction
     # and is covered by the accepted supersession boundary (TASK-72
-    # gate 8). The settle path re-resolves by design (see the residual
-    # note at _window_ledger_key in the put docstring above), which
-    # means the drift is bounded: the wait re-resolves per iteration
-    # and follows the same drift the settle follows, so the keyboard
-    # waits for the content exactly as long as the settle counts it.
+    # gate 8).
     return window_id or ""
 
 
 def _track_window_put(user_id: int, window_id: str | None) -> None:
-    """Count the work under the task's resolved key.
+    """Count the work under the task's raw window id.
 
-    The settle path re-resolves the alias (see the accepted residual at
-    _window_ledger_key): a redirect landing between this put and its
-    settle moves the decrement to the new key and leaves the phantom
-    count the residual note describes.
+    Put, settle and wait all key on the exact raw string, with no alias
+    resolution anywhere in the ledger: the drift class that resolution
+    would introduce (issue #432) is eliminated by construction.
     """
     key = _window_ledger_key(window_id)
     counts = _window_unfinished.setdefault(user_id, {})
@@ -1376,8 +1371,13 @@ async def shutdown_workers(drain_timeout: float = 10.0) -> None:
     _queue_workers.clear()
     _message_queues.clear()
     _queue_locks.clear()
-    _window_unfinished.clear()
+    for event in _window_drained_events.values():
+        # Release parked waiters: the workers are gone, no settle will
+        # ever fire, and the routing cap would hold the dispatch for the
+        # full window otherwise.
+        event.set()
     _window_drained_events.clear()
+    _window_unfinished.clear()
     _window_underflow_log_last_at.clear()
     _inflight_tasks.clear()
     _delivery_lags.clear()

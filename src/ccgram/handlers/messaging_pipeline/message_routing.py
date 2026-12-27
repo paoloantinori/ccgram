@@ -238,9 +238,11 @@ async def handle_new_message(msg: NewMessage, client: TelegramClient) -> None:  
 
         if msg.tool_name in INTERACTIVE_TOOL_NAMES and msg.content_type == "tool_use":
             set_interactive_mode(user_id, window_id, thread_id, chat_id=chat_id)
-            # get_or_create_queue also creates the worker if missing. The
-            # worker catches every exception and always calls task_done, so
-            # in practice it only exits via cancellation (e.g. shutdown).
+            # get_or_create_queue also creates the worker if missing; the
+            # worker is what settles the ledger the window wait consumes,
+            # so it must exist even though the wait no longer reads the
+            # queue. A cancelled worker leaves the window's ledger stuck
+            # at its last count; the routing cap bounds the stall.
             get_or_create_queue(client, user_id)
             try:
                 # Wait only this window's work (issue #432): the keyboard
