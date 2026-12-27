@@ -99,7 +99,9 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
 
         with contextlib.suppress(asyncio.CancelledError):
             await worker
-        await mq.shutdown_workers()
+        # The deliberately never-settled foreign task would otherwise
+        # stall the shutdown drain for the full 10 s default.
+        await mq.shutdown_workers(drain_timeout=0.1)
 
 
 async def test_put_after_drain_reblocks_until_settled() -> None:
@@ -202,4 +204,6 @@ async def test_real_foreign_enqueue_does_not_delay_the_keyboard(monkeypatch) -> 
     finally:
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
-        await mq.shutdown_workers()
+        # The deliberately never-settled foreign task would otherwise
+        # stall the shutdown drain for the full 10 s default.
+        await mq.shutdown_workers(drain_timeout=0.1)

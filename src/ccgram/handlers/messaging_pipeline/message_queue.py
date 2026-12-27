@@ -113,16 +113,28 @@ def _window_ledger_key(window_id: str | None) -> str:
     # Producers enqueue with their own binding id while the interactive
     # wait keys the canonical one: resolve here so every put, settle and
     # wait share one namespace, also across a superseded-alias window.
+    # Residual, accepted: an alias redirect landing between a task's put
+    # and its settle moves the decrement to the new key, leaving a phantom
+    # count on the dead one (nobody waits on it) and one throttled
+    # underflow warning; the task dataclasses are frozen+slots, so
+    # capturing the key on the task itself has no cheap sound form.
     return resolve_window_alias(window_id or "")
 
 
-def _track_window_put(user_id: int, window_id: str | None) -> None:
+def _track_window_put(user_id: int, window_id: str | None) -> str:
+    """Count the work under the task's resolved key and return it.
+
+    The settle path must use the SAME key even if an alias redirect lands
+    in between: re-resolving at settle time would move the decrement to
+    the new key and leave a phantom count on the old one.
+    """
     key = _window_ledger_key(window_id)
     counts = _window_unfinished.setdefault(user_id, {})
     counts[key] = counts.get(key, 0) + 1
     event = _window_drained_events.get((user_id, key))
     if event is not None:
         event.clear()
+    return key
 
 
 _window_underflow_log_last_at: dict[tuple[int, str], float] = {}
@@ -154,7 +166,10 @@ def _track_window_done(user_id: int, window_id: str | None) -> None:
         event = _window_drained_events.pop((user_id, key), None)
         if event is not None:
             event.set()
-        _window_underflow_log_last_at.pop((user_id, key), None)
+        if previous > 0:
+            # Keep a just-recorded underflow stamp: popping it here would
+            # neuter the cooldown in the same call that wrote it.
+            _window_underflow_log_last_at.pop((user_id, key), None)
     else:
         counts[key] = remaining
 
