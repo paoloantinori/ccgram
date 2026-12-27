@@ -24,7 +24,7 @@ Manual form, if the script is unreachable:
 - mac: `ssh mac` then same with `/opt/homebrew/bin/uv`, paths `~/data/repo/personal/ccgram{,-ext}`. The bridge runs under
   `/Library/LaunchDaemons/com.user.ccgram` (the gui LaunchAgent is disabled): the deploy script's restart-verify targets the wrong
   service, so after `--mac` restart manually with `kill $(pgrep -f "ccgram run")` (the daemon respawns it), then verify "extension
-  loaded" on `~/Library/Logs/ccgram.log`. Log timestamps are UTC and date-stamped since fork/main 8f1e01c5 (2026-11-09); +1h versus
+  loaded" on `~/Library/Logs/ccgram.log`. That pgrep matches ONLY the production bridge: the hc pilot (`com.user.ccgram-hc`, log `ccgram-hc.log`) is a second python process of the same uv tool and must be killed by pid too (`pgrep -f "bin/ccgram"` lists both), or it keeps running the old code (found 2026-12-27). Log timestamps are UTC and date-stamped since fork/main 8f1e01c5 (2026-11-09); +1h versus
   winter CET, +2h summer CEST. The deploy script's --mac path pulls origin/fork/main, so PUSH first: the Mac ships the pushed
   state, not bird's local commits (2026-11-09: deployed before pushing; the Mac silently stayed 6 commits behind for 12 days).
   After a --mac deploy, compare the "Starting ccgram" version line on both bridges; a mismatch means the push was missed.

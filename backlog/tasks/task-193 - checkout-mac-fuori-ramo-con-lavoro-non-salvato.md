@@ -57,3 +57,11 @@ Decisione (delegata a fable dal maintainer con "scopri cos'è e decidi dopo aver
 Il commit 2a07ce94 e' entrato su fork/main prima dei gate (batteria in
 corso al momento del push). Verifica indipendente di fable: invariante
 ok, ruff/pyright/test verdi. Gate retroattivi puliti.
+
+## Deploy del 2026-12-27 (fable, 22:57 CET bird, 22:58 CET Mac)
+
+Installazione unica con lo script standard, GO del maintainer ("aspetta, ma fallo succedere"): contiene d8c61999 (TASK-72 8 bis) e 2a07ce94 (positive presence). I tre ponti girano 4.25.1.dev272 (26543e65): riga di versione ed "extension loaded" lette su tutti e tre i log, zero traceback nei primi due minuti, consegne Telegram attive su tutti e tre. La guardia nuova dello script è passata sul Mac e la ricevuta di uv punta di nuovo a `~/data/repo/personal/ccgram`. I warning visti dopo il riavvio sul Mac ("Retaining unrecognized session_map key", "auto backlog skip", "Session-orphaned binding") esistevano già prima: 1385, 65 e 104 occorrenze nel log del 26-27/12 prima del riavvio.
+
+Premortem rapido prima del deploy (contesto singolo, indipendenza non raggiunta), fiducia 80 poi 88. Unico rilievo confermato: il comando di riavvio documentato (`pgrep -f "ccgram run"`) trova solo il ponte di produzione del Mac, quindi il pilota sarebbe rimasto sul codice vecchio; corretto uccidendo i due processi per pid e scritto in CLAUDE.md. Batteria intera rieseguita da fable prima del deploy: 10348 passati, 25 saltati, 1 fallito (`test_lean_residency.py::test_telegram_only_retained_memory_is_constant_in_transcript_size`), che passa da solo (7 su 7): ipotesi instabilità sotto esecuzione parallela, causa non letta.
+
+Resta per chiudere: la conferma che durante una vera quarantena herdr (due pane con la stessa sessione) i topic sani continuano a funzionare. Non è stata provocata apposta.

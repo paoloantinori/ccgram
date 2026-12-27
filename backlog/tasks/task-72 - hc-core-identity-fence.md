@@ -92,3 +92,7 @@ ponte ha CCGRAM_DIR relativo o con la tilde, il terminale (che ha un
 altro cwd) scriverebbe altrove. Oggi il pilota ha un percorso assoluto,
 quindi non e' un guasto attuale. Da valutare senza urgenza col prossimo
 commit su hc.py.
+
+## Deploy del 2026-12-27 (fable, 22:57 CET bird, 22:58 CET Mac)
+
+d8c61999 (punto 8 bis) è in esecuzione sui tre ponti, dev272. Vale per i terminali hc creati da ora in poi; quelli pilota già vivi restano col vecchio ambiente finché non vengono ricreati. Non ancora osservata dal vivo una sessione pilota nuova che riceve il primo messaggio senza cura manuale della mappa: è la prova che manca.
