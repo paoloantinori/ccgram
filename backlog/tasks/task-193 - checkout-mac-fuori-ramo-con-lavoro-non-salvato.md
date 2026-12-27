@@ -1,0 +1,34 @@
+---
+id: TASK-193
+title: Checkout del Mac fuori ramo con lavoro non salvato: il deploy standard non funziona più
+status: To Do
+assignee: []
+created_date: '2026-12-27 19:20'
+updated_date: '2026-12-27 19:20'
+labels: [deploy, mac, hygiene]
+milestone: m-0
+dependencies: []
+priority: high
+ordinal: 19300
+---
+
+## Cosa ho trovato (fable, 2026-12-27 sera, verificato via ssh)
+
+Il checkout del Mac da cui il contratto di deploy installa il ponte (`~/data/repo/personal/ccgram`) non è su `fork/main`. Il reflog dice: il 2026-12-19 alle 11:35 CET qualcuno ha fatto `checkout` da `fork/main` a un ramo locale `task-240-positive-presence`; il 2026-12-22 alle 11:08 CET lo script di deploy ha eseguito `pull --ff-only origin fork/main` DENTRO quel ramo, portandolo a 37275e48. Da allora il ramo è fermo lì. Il `fork/main` locale del Mac è 23 commit indietro (72622b0a).
+
+L'albero di lavoro contiene modifiche non committate a tre file, datate 19 dicembre: `src/ccgram/multiplexer/herdr.py`, `src/ccgram/multiplexer/reconciliation.py`, `tests/ccgram/test_herdr_backend.py` (137 righe aggiunte, 14 tolte). Il contenuto è una quarantena dei record herdr ambigui con una conferma di presenza positiva (`confirm_window_present`, `_positive_presence_lookup`, `_log_quarantine_change`). Il ramo non esiste né su bird né sul remoto. Nessun task di questo backlog porta il numero 240 e non ho trovato l'autore: resta ignoto.
+
+## Perché conta
+
+1. Il lavoro esiste in una sola copia non committata. Copia di sicurezza messa nel repo: `backlog/drafts/mac-task-240-positive-presence.patch` (sha256 che inizia per f48449d777695d6b, base 37275e48). La patch non si applica più a `fork/main` attuale: `reconciliation.py` è cambiato con TASK-73.
+2. Il passo `--mac` di `ccgram-bridge-deploy.sh` non può più funzionare: il pull fast-forward su un albero sporco con file toccati da commit successivi fallisce. I deploy del 24 e del 26 dicembre sul Mac sono stati fatti aggirando il contratto: la ricevuta di uv indica come sorgente `/tmp/ccgram-deploy-clean`. I ponti del Mac girano comunque il codice giusto (dev258, verificato: `join_window_or_all` presente nel pacchetto installato, "extension loaded" su entrambi i log alle 21:43 UTC del 26/12), ma la prossima persona che lancia lo script standard troverà un errore o, peggio, un Mac rimasto indietro senza accorgersene.
+
+## Da decidere (maintainer)
+
+Cosa fare del lavoro "positive presence": integrarlo (va riportato su `fork/main` attuale, con i gate completi), parcheggiarlo (resta la patch qui), oppure scartarlo.
+
+## Da fare dopo la decisione
+
+- Sul Mac: salvare le modifiche in un commit sul loro ramo (o scartarle se così deciso, solo con conferma esplicita), poi rimettere il checkout su `fork/main` allineato a `origin/fork/main`.
+- Verificare che `ccgram-bridge-deploy.sh --mac` torni a funzionare e che la ricevuta di uv punti di nuovo al checkout vero.
+- Valutare se lo script debba rifiutarsi di procedere quando il checkout del Mac non è su `fork/main` o è sporco, invece di fare pull nel ramo sbagliato in silenzio.

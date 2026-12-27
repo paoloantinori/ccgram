@@ -52,3 +52,7 @@ Nessuna scadenza: si apre un turno dedicato solo se uno dei quattro si
 manifesta in campo (burst interattivi lenti, barriere che ritirano lavoro,
 /skip su path cambiati, restart indesiderati dopo uno stop). Il punto 1 e'
 il piu' probabile a farsi sentire con l'uso intenso del pilota.
+
+## Aggiornamento 2026-12-27 (TASK-192)
+
+La prima metà del punto 1 è realizzata: con f8a2e84c la join prima della bottoniera aspetta solo la coda della finestra della domanda, non quella di tutti i topic dell'utente. Resta come residuo accettato la seconda metà (dispatch concorrente): durante l'attesa della propria finestra il monitor continua a non distribuire gli altri messaggi.

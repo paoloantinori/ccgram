@@ -4,7 +4,7 @@ title: Esperienza pilota da solo Telegram: scelte e dialoghi senza terminale di 
 status: In Progress
 assignee: []
 created_date: '2026-12-22 23:05'
-updated_date: '2026-12-26 20:45'
+updated_date: '2026-12-27 19:00'
 labels: [ux, pilot, flip-gate]
 milestone: m-0
 dependencies: [TASK-77]
@@ -99,3 +99,7 @@ come prova finale di usabilita'.
 Il Gate A (menu sempre con preselezione mru) e' implementato nello
 stesso deploy: l'istruzione nuda non lancia piu' silenziosamente sulla
 cartella ricordata, ricade nel menu (test wired di regressione incluso).
+
+## Stato al 2026-12-27 sera: cosa resta
+
+La lista "Cosa manca per chiudere" sopra è superata in due punti: il punto 3 è fatto (bird gira dev263 dalle 12:16 CET del 27/12, quindi contiene f0fb3fd2 e 98d5ad60) e il tocco del punto 1 è stato eseguito dall'agente nel gruppo pilota il 26/12. Restano solo due giudizi del maintainer: una prova dal proprio telefono dei bottoni di dialogo e il parere sul menu nuovo in uso reale. Con quei due il task si chiude e sblocca il criterio 1 di TASK-77.

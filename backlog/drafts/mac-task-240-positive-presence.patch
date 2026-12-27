@@ -1,0 +1,236 @@
+diff --git a/src/ccgram/multiplexer/herdr.py b/src/ccgram/multiplexer/herdr.py
+index 9316f565..3a6ac4be 100644
+--- a/src/ccgram/multiplexer/herdr.py
++++ b/src/ccgram/multiplexer/herdr.py
+@@ -484,6 +484,7 @@ class HerdrManager:
+         self._binary = shutil.which(binary) or binary
+         self._run: HerdrRunner = runner or self._socket_run
+         self._open_stream: HerdrStreamOpener = stream_opener or self._default_stream
++        self._logged_quarantine: object = (0, frozenset())
+ 
+     async def _default_stream(
+         self, subscriptions: Sequence[Mapping[str, object]]
+@@ -720,22 +721,51 @@ class HerdrManager:
+         if not isinstance(agents, list):
+             raise HerdrMalformedRecordError("agent.list returned no agents list")
+         records, malformed = _parse_agent_records(agents)
++        safe, duplicate_targets, duplicate_panes = _quarantine_ambiguous_records(
++            records
++        )
++        safe_ids = {id(record) for record in safe}
++        quarantined = frozenset(
++            (record.target_id, record.pane_id)
++            for record in records
++            if id(record) not in safe_ids
++        )
++        self._log_quarantine_change(
++            malformed, duplicate_targets, duplicate_panes, quarantined
++        )
++        complete = not (malformed or duplicate_targets or duplicate_panes)
++        return safe, complete
++
++    def _log_quarantine_change(
++        self,
++        malformed: int,
++        duplicate_targets: int,
++        duplicate_panes: int,
++        quarantined: frozenset[tuple[str, str]],
++    ) -> None:
++        """Log a quarantine when it starts, changes or clears, not per listing.
++
++        Every reconciliation read lists the agents, so a quarantine that lasts
++        hours would otherwise repeat the same warning thousands of times an
++        hour and bury whatever else the log has to say.
++        """
++        state = (malformed, quarantined)
++        if state == self._logged_quarantine:
++            return
++        self._logged_quarantine = state
+         if malformed:
+             logger.warning(
+                 "quarantining malformed Herdr agent records",
+                 malformed_record_count=malformed,
+             )
+-        safe, duplicate_targets, duplicate_panes = _quarantine_ambiguous_records(
+-            records
+-        )
+         if duplicate_targets or duplicate_panes:
+             logger.warning(
+                 "quarantining ambiguous Herdr agent records",
+                 duplicate_target_count=duplicate_targets,
+                 duplicate_pane_count=duplicate_panes,
+             )
+-        complete = not (malformed or duplicate_targets or duplicate_panes)
+-        return safe, complete
++        if not malformed and not quarantined:
++            logger.info("Herdr agent records are no longer quarantined")
+ 
+     def target_id_for_live_record(self, record: Mapping[str, object]) -> str | None:
+         """Return an opaque target for one structurally valid live record."""
+@@ -1130,11 +1160,8 @@ class HerdrManager:
+             records, complete = await self._agent_list_snapshot_checked()
+             if not complete:
+                 # Quarantined records are live panes missing from this subset,
+-                # so it cannot answer what exists. Saying so beats handing back
+-                # a listing whose gaps read as dead bindings.
+-                logger.warning(
+-                    "herdr agent.list incomplete; reporting liveness unknown"
+-                )
++                # so it cannot answer what exists. Unknown beats handing back a
++                # listing whose gaps read as dead bindings.
+                 return None
+             return await self._project_live_refs(
+                 records, include_internal=True, include_unlabeled=True
+@@ -1158,6 +1185,14 @@ class HerdrManager:
+         except HerdrError:
+             return None
+ 
++    async def confirm_window_present(self, window_id: str) -> WindowRef | None:
++        """The ref when *window_id* is listed live and unambiguous, else None.
++
++        ``None`` proves nothing: the target may be gone, quarantined, or the
++        listing may have failed.
++        """
++        return await self.find_window_by_id(window_id)
++
+     # ── Guarded locator operations (private) ───────────────────────────
+     # These receive a locator only from the fresh session guard above.
+ 
+diff --git a/src/ccgram/multiplexer/reconciliation.py b/src/ccgram/multiplexer/reconciliation.py
+index 1f2477cd..f8d4cb2d 100644
+--- a/src/ccgram/multiplexer/reconciliation.py
++++ b/src/ccgram/multiplexer/reconciliation.py
+@@ -39,6 +39,11 @@ class _TargetedPresenceProbe(Protocol):
+         """True, False, or None when the backend could not answer."""
+ 
+ 
++class _PositivePresenceLookup(Protocol):
++    async def confirm_window_present(self, window_id: str) -> WindowRef | None:
++        """The ref when the window is certainly live, else None (cannot say)."""
++
++
+ def _window_id_is_in_backend_namespace(backend: object, window_id: str) -> bool | None:
+     """Return True only when a production backend recognizes *window_id*.
+ 
+@@ -103,15 +108,31 @@ def _resolve_backend(backend: object | None) -> object:
+     return backend
+ 
+ 
++def _async_backend_method(backend: object, name: str) -> bool:
++    """Whether the backend's type defines *name* as a coroutine method.
++
++    getattr_static, because it reads the type without running __getattr__: a
++    test double that generates attributes on demand would otherwise pass.
++    """
++    return inspect.iscoroutinefunction(
++        inspect.getattr_static(type(backend), name, None)
++    )
++
++
+ def _targeted_presence_probe(backend: object) -> _TargetedPresenceProbe | None:
+     """Return the backend's authoritative targeted probe, when it has one."""
+-    if inspect.iscoroutinefunction(
+-        inspect.getattr_static(type(backend), "window_exists", None)
+-    ):
++    if _async_backend_method(backend, "window_exists"):
+         return cast("_TargetedPresenceProbe", backend)
+     return None
+ 
+ 
++def _positive_presence_lookup(backend: object) -> _PositivePresenceLookup | None:
++    """Return the backend's lookup that can prove presence but not absence."""
++    if _async_backend_method(backend, "confirm_window_present"):
++        return cast("_PositivePresenceLookup", backend)
++    return None
++
++
+ async def window_snapshot(
+     window_id: str, backend: object | None = None
+ ) -> tuple[bool, WindowRef | None]:
+@@ -139,7 +160,12 @@ async def window_snapshot(
+ 
+     windows = await list_windows_for_reconciliation(backend)
+     if windows is None:
+-        return False, None
++        # An incomplete listing cannot say a window is gone, but a backend may
++        # still be able to say one is there. Without this, one ambiguous pair
++        # of records makes every other window unreachable.
++        lookup = _positive_presence_lookup(backend)
++        present = await lookup.confirm_window_present(window_id) if lookup else None
++        return present is not None, present
+     window = next((w for w in windows if w.matches(window_id)), None)
+     if prober is not None and window is None:
+         return False, None
+diff --git a/tests/ccgram/test_herdr_backend.py b/tests/ccgram/test_herdr_backend.py
+index 79e6550e..a67e14a9 100644
+--- a/tests/ccgram/test_herdr_backend.py
++++ b/tests/ccgram/test_herdr_backend.py
+@@ -1364,6 +1364,68 @@ async def test_duplicate_live_targets_are_quarantined_without_hiding_others() ->
+     assert await manager.find_window_by_id(_target("other")) is not None
+ 
+ 
++async def test_a_safe_target_is_confirmed_present_while_others_are_quarantined() -> (
++    None
++):
++    """A duplicate pair must not make every other topic unreachable.
++
++    Absence from the safe subset is ambiguous while records are quarantined,
++    presence in it is not: that pane is live whatever the duplicates are. The
++    quarantined target and a target that is simply missing both stay unknown.
++    """
++    from ccgram.multiplexer.reconciliation import window_presence, window_snapshot
++
++    duplicate = _agent(pane_id="w9:p1", tab_id="w9:t1", value="same")
++    unrelated = _agent(pane_id="w9:p2", tab_id="w9:t2", value="other")
++    manager = _manager(_live_fake(duplicate, duplicate, unrelated))
++
++    confirmed, window = await window_snapshot(_target("other"), manager)
++    assert confirmed is True
++    assert window is not None and window.window_id == _target("other")
++    assert await window_presence(_target("other"), manager) is True
++
++    assert await window_snapshot(_target("same"), manager) == (False, None)
++    assert await window_presence(_target("same"), manager) is None
++    assert await window_snapshot(_target("gone"), manager) == (False, None)
++    assert await window_presence(_target("gone"), manager) is None
++
++
++async def test_quarantine_is_logged_once_per_change_not_once_per_listing() -> None:
++    from structlog.testing import capture_logs
++
++    duplicate = _agent(pane_id="w9:p1", tab_id="w9:t1", value="same")
++    unrelated = _agent(pane_id="w9:p2", tab_id="w9:t2", value="other")
++    manager = _manager(_live_fake(duplicate, duplicate, unrelated))
++
++    with capture_logs() as logs:
++        for _ in range(3):
++            assert await manager.list_windows_for_reconciliation() is None
++    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
++    assert [entry["event"] for entry in warnings] == [
++        "quarantining ambiguous Herdr agent records"
++    ]
++
++
++async def test_a_different_quarantine_with_the_same_counts_is_logged_again() -> None:
++    from structlog.testing import capture_logs
++
++    first = _agent(pane_id="w9:p1", tab_id="w9:t1", value="first")
++    second = _agent(pane_id="w9:p2", tab_id="w9:t2", value="second")
++    manager = _manager(_live_fake(first, first))
++
++    with capture_logs() as logs:
++        await manager.list_windows_for_reconciliation()
++        manager._run = _manager(_live_fake(second, second))._run
++        await manager.list_windows_for_reconciliation()
++        manager._run = _manager(_live_fake(second))._run
++        await manager.list_windows_for_reconciliation()
++    assert [entry["event"] for entry in logs if entry["log_level"] != "debug"] == [
++        "quarantining ambiguous Herdr agent records",
++        "quarantining ambiguous Herdr agent records",
++        "Herdr agent records are no longer quarantined",
++    ]
++
++
+ async def test_distinct_targets_on_one_pane_are_quarantined() -> None:
+     first = _agent(pane_id="w9:p1", tab_id="w9:t1", value="first")
+     second = _agent(pane_id="w9:p1", tab_id="w9:t1", value="second")

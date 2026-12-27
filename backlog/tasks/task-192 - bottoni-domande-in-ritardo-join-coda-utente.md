@@ -1,10 +1,10 @@
 ---
 id: TASK-192
 title: Bottoni delle domande in ritardo o assenti: la join aspetta la coda di tutti i topic
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26 21:30'
-updated_date: '2026-12-26 21:30'
+updated_date: '2026-12-27 19:00'
 labels: [interactive, delivery, mac, usability]
 milestone: m-0
 dependencies: []
@@ -104,3 +104,7 @@ noto); skeptic su tutte le affermazioni portanti del testo: 5/5 CONFERMATI
 (i numeri ricalcolati dal log grezzo in modo indipendente dal verifier);
 correzione accolta: le consegne straniere intrecciate sono quattro, non
 cinque (sopra). PR solo se il maintainer upstream vuole la direzione.
+
+## Stato al 2026-12-27 sera: cosa resta
+
+Fix f8a2e84c in esecuzione su tutti e tre i ponti (bird dev263 dalle 12:16 CET del 27/12, Mac produzione e Mac pilota dev258 dal 26/12 sera; i commit fra 258 e 263 sono solo documentazione). Restano: (1) la conferma d'uso del maintainer dal telefono, cioè rispondere a una bottoniera vera mentre altri topic consegnano; (2) la risposta del maintainer upstream alla issue #432 (aperta, zero commenti al 27/12 18:52 CET), da cui dipende la PR; il ramo pr/interactive-join-window è già pubblicato sul fork. A conferma d'uso ricevuta il task si chiude lato fork e la parte upstream resta tracciata qui.

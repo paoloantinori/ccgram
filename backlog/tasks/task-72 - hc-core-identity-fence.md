@@ -68,6 +68,7 @@ nascono coerenti col backend hc dal primo avvio.
   cambiare l'env del demone e riavviare il core, passo assente da ogni gate
   (verificato: task-72 cita CCGRAM_DIR solo come residuo del recinto, il 73
   mai). Da pianificare come passo esplicito del cutover.
+- (8 bis, 2026-12-26, dal TASK-192) Il gemello è già attivo oggi nel verso opposto: gli hook dei terminali hc del pilota sul Mac scrivono nella session map di PRODUZIONE (~/.ccgram), perché il demone hc del Mac non porta CCGRAM_DIR nell'ambiente che re-inietta. Effetto osservato: il pilota va in "Timed out waiting for session_map entry" alla prima consegna e l'input pendente si perde finché la mappa non viene curata a mano. Va chiuso prima del flip insieme al punto (8).
 - (9) Deriva documentale: TASK-74 descrive ancora il pilota su bird a
   settimana intera, la realta' e' Mac 24h con bird disabilitato; il verdetto
   del 77 copre il percorso launchd del Mac, non il systemd di bird.
