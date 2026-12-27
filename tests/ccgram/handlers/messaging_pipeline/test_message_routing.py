@@ -176,7 +176,7 @@ async def test_interactive_dispatch_survives_never_draining_queue(bot, mock_deps
         mq._track_window_put(100, "@5")  # never settled -> wait blocks
         with patch.object(
             message_routing,
-            "_INTERACTIVE_QUEUE_JOIN_TIMEOUT_S",
+            "_INTERACTIVE_WINDOW_DRAIN_TIMEOUT_S",
             0.05,
         ):
             await asyncio.wait_for(

@@ -126,3 +126,80 @@ async def test_put_after_drain_reblocks_until_settled() -> None:
     finally:
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
+
+
+async def test_real_foreign_enqueue_does_not_delay_the_keyboard(monkeypatch) -> None:
+    """Routing-level acceptance (issue #432): the wired path, real enqueue.
+
+    Work enqueued for ANOTHER window through the real enqueue function must
+    not delay the interactive branch. A dropped _track_window_put in the
+    enqueue path regresses the fix to an instant keyboard while every other
+    test stays green, so this drives the full chain.
+    """
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from ccgram.handlers.messaging_pipeline import message_routing
+    from tests.ccgram.handlers.messaging_pipeline.test_message_routing import _make_msg
+
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+    mq._message_queues.clear()
+    mq._queue_workers.clear()
+    mq._queue_locks.clear()
+    mq._message_queues[100] = asyncio.Queue()
+    mq._queue_locks[100] = asyncio.Lock()
+    monkeypatch.setattr(mq, "_is_ghost_window_task_at_enqueue", lambda _: False)
+    monkeypatch.setattr(mq, "is_window_live", lambda _: True)
+
+    client = MagicMock()
+    # No worker: the enqueued foreign task stays queued forever, which is
+    # exactly the backlog the old queue.join() waited on.
+    landed = await mq.enqueue_content_message(
+        client,
+        100,
+        "@foreign",
+        ("queued work",),
+        thread_id=7,
+        content_type="text",
+    )
+    assert landed is True
+    try:
+        with (
+            patch.object(
+                message_routing, "handle_interactive_ui", new_callable=AsyncMock
+            ) as hui,
+            patch.object(
+                message_routing.session_query,
+                "find_users_for_session",
+                lambda _sid: [(100, "@5", 42, -100)],
+            ),
+            patch.object(
+                message_routing,
+                "_INTERACTIVE_WINDOW_DRAIN_TIMEOUT_S",
+                5.0,
+            ),
+            patch.object(
+                message_routing,
+                "get_or_create_queue",
+                lambda *_: mq._message_queues[100],
+            ),
+            patch.object(message_routing, "enqueue_content_message", AsyncMock()),
+        ):
+            hui.return_value = True
+            await asyncio.wait_for(
+                message_routing.handle_new_message(
+                    _make_msg(
+                        text="?",
+                        content_type="tool_use",
+                        tool_name="AskUserQuestion",
+                        tool_use_id="t1",
+                    ),
+                    client,
+                ),
+                timeout=2.0,
+            )
+            hui.assert_called_once()
+    finally:
+        mq._window_unfinished.clear()
+        mq._window_drained_events.clear()
+        await mq.shutdown_workers()

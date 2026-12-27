@@ -109,8 +109,15 @@ _window_unfinished: dict[int, dict[str, int]] = {}
 _window_drained_events: dict[tuple[int, str], asyncio.Event] = {}
 
 
+def _window_ledger_key(window_id: str | None) -> str:
+    # Producers enqueue with their own binding id while the interactive
+    # wait keys the canonical one: resolve here so every put, settle and
+    # wait share one namespace, also across a superseded-alias window.
+    return resolve_window_alias(window_id or "")
+
+
 def _track_window_put(user_id: int, window_id: str | None) -> None:
-    key = window_id or ""
+    key = _window_ledger_key(window_id)
     counts = _window_unfinished.setdefault(user_id, {})
     counts[key] = counts.get(key, 0) + 1
     event = _window_drained_events.get((user_id, key))
@@ -123,7 +130,7 @@ _WINDOW_UNDERFLOW_LOG_COOLDOWN_S = 30.0
 
 
 def _track_window_done(user_id: int, window_id: str | None) -> None:
-    key = window_id or ""
+    key = _window_ledger_key(window_id)
     counts = _window_unfinished.setdefault(user_id, {})
     previous = counts.get(key, 0)
     now = time.monotonic()
@@ -159,7 +166,7 @@ async def wait_window_drained(user_id: int, window_id: str | None) -> None:
     its own topic's already-queued messages, without waiting for the
     user's other topics (issue #432).
     """
-    key = window_id or ""
+    key = _window_ledger_key(window_id)
     if _window_unfinished.get(user_id, {}).get(key, 0) == 0:
         return
     event = _window_drained_events.get((user_id, key))
@@ -1295,6 +1302,7 @@ async def shutdown_workers(drain_timeout: float = 10.0) -> None:
     _queue_locks.clear()
     _window_unfinished.clear()
     _window_drained_events.clear()
+    _window_underflow_log_last_at.clear()
     _inflight_tasks.clear()
     _delivery_lags.clear()
     _rate_limit_log_last_at.clear()

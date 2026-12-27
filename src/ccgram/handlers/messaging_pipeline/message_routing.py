@@ -37,14 +37,15 @@ logger = structlog.get_logger()
 
 _MIN_THINKING_LENGTH = 20
 
-# This handler runs inline in the monitor's sequential dispatch, so an
-# unbounded queue.join() here freezes delivery for every session. Queue
-# counts cannot distinguish a send backing off from a wedged one (a single
-# queued item can retry for up to the 300s flood-control budget in
-# message_queue.py), so time is the only honest bound. Past this timeout we
-# accept a possible reorder of the interactive UI relative to queued
-# content, rather than stall monitor dispatch for every other session.
-_INTERACTIVE_QUEUE_JOIN_TIMEOUT_S = 90.0
+# This handler runs inline in the monitor's sequential dispatch, so the
+# pre-keyboard wait freezes delivery for every session. Queue counts cannot
+# distinguish a send backing off from a wedged one (a single queued item
+# can retry for up to the 300s flood-control budget in message_queue.py),
+# so time is the only honest bound, and past it we accept a possible
+# reorder of the interactive UI rather than stall the dispatch. The wait
+# is scoped to the question's own window (issue #432): other topics'
+# backlogs do not count, and the cap bounds only the question's window.
+_INTERACTIVE_WINDOW_DRAIN_TIMEOUT_S = 90.0
 
 # One draft per session/topic. Provider updates are cumulative snapshots, not deltas.
 _DRAFT_TTL_SECONDS = 25.0
@@ -247,11 +248,11 @@ async def handle_new_message(msg: NewMessage, client: TelegramClient) -> None:  
                 # messages, while other topics' backlogs keep flowing.
                 await asyncio.wait_for(
                     wait_window_drained(user_id, window_id),
-                    _INTERACTIVE_QUEUE_JOIN_TIMEOUT_S,
+                    _INTERACTIVE_WINDOW_DRAIN_TIMEOUT_S,
                 )
             except asyncio.TimeoutError:
                 logger.warning(
-                    "Delivery queue still draining before interactive UI; "
+                    "Question window still draining before interactive UI; "
                     "proceeding so the monitor keeps dispatching",
                     user_id=user_id,
                     window_id=window_id,
