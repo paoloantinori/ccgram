@@ -84,3 +84,11 @@ nascono coerenti col backend hc dal primo avvio.
 ## Decisione del maintainer (2026-12-27 sera)
 
 Il punto (8 bis), cioè gli hook del pilota che scrivono nella session map di produzione sul Mac, va corretto subito, senza aspettare la preparazione del flip. Implementazione affidata a zai il 27/12.
+
+## Residuo 8 bis (2026-12-27, da fable)
+
+ccgram_dir() restituisce Path(raw) senza expanduser ne' resolve: se un
+ponte ha CCGRAM_DIR relativo o con la tilde, il terminale (che ha un
+altro cwd) scriverebbe altrove. Oggi il pilota ha un percorso assoluto,
+quindi non e' un guasto attuale. Da valutare senza urgenza col prossimo
+commit su hc.py.
