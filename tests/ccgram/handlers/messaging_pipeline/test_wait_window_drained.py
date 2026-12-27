@@ -15,6 +15,14 @@ class TestWaitWindowDrained:
     def setup_method(self) -> None:
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
+        mq._window_underflow_log_last_at.clear()
+
+    def teardown_method(self) -> None:
+        # Pure-ledger tests spawn no worker, so the autouse shutdown
+        # fixture does not fire: reset all three dicts unconditionally.
+        mq._window_unfinished.clear()
+        mq._window_drained_events.clear()
+        mq._window_underflow_log_last_at.clear()
 
     async def test_foreign_window_backlog_does_not_block(self) -> None:
         mq._track_window_put(100, "@foreign")
@@ -72,6 +80,7 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
 
     client = MagicMock()
     worker = asyncio.create_task(mq._message_queue_worker(client, 100))
+    mq._queue_workers[100] = worker  # exactly one worker on this queue
     try:
         # Sends fail against the mock client; the worker settles every
         # task regardless, which is exactly the ledger path under test.
@@ -79,7 +88,7 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
             client,
             100,
             "@mine",
-            ("part one",),
+            ["part one"],
             thread_id=42,
             content_type="text",
         )
@@ -87,7 +96,7 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
             client,
             100,
             "@mine",
-            ("part two",),
+            ["part two"],
             thread_id=42,
             content_type="text",
         )
@@ -107,9 +116,11 @@ async def test_enqueue_to_settle_round_trip_drains_the_window(
 async def test_put_after_drain_reblocks_until_settled() -> None:
     """A put during or after a wait must re-arm it (issue #432).
 
-    Guards the clear() in _track_window_put: without it a waiter arriving
-    after a drain would find a stale set event and return early, letting
-    the keyboard overtake content enqueued moments later.
+    Guards the count re-check in wait_window_drained: a waiter arriving
+    after a drain must not return while fresh work is outstanding. (The
+    event.clear() in _track_window_put is belt-and-braces: a drain pops
+    the event before setting it, so no registered event is ever set when
+    a put runs.)
     """
     mq._window_unfinished.clear()
     mq._window_drained_events.clear()
@@ -162,7 +173,7 @@ async def test_real_foreign_enqueue_does_not_delay_the_keyboard(monkeypatch) -> 
         client,
         100,
         "@foreign",
-        ("queued work",),
+        ["queued work"],
         thread_id=7,
         content_type="text",
     )
@@ -240,7 +251,7 @@ async def test_real_same_window_enqueue_delays_the_keyboard(monkeypatch) -> None
         client,
         100,
         "@5",
-        ("own window work",),
+        ["own window work"],
         thread_id=42,
         content_type="text",
     )
@@ -286,3 +297,25 @@ async def test_real_same_window_enqueue_delays_the_keyboard(monkeypatch) -> None
         mq._window_unfinished.clear()
         mq._window_drained_events.clear()
         await mq.shutdown_workers(drain_timeout=0.1)
+
+
+async def test_underflow_warning_logs_once_per_cooldown(monkeypatch) -> None:
+    """The underflow warning throttles and its stamp ages out (both were
+    real defects of this function on this branch, fixed blind)."""
+    import time as _time
+
+    from unittest.mock import patch
+
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+    mq._window_underflow_log_last_at.clear()
+
+    with patch.object(mq.logger, "warning") as warn:
+        mq._track_window_done(100, "@x")  # settle without a put
+        mq._track_window_done(100, "@x")  # within cooldown: suppressed
+        assert warn.call_count == 1
+
+        real_monotonic = _time.monotonic
+        monkeypatch.setattr(_time, "monotonic", lambda: real_monotonic() + 31.0)
+        mq._track_window_done(100, "@x")  # aged out: logs again
+        assert warn.call_count == 2
