@@ -72,3 +72,12 @@ Il click di risposta al dialogo e' fallito in quella finestra per timeout
 del callback (il ponte non onora il callback entro i 10s di Telegram).
 Nota per il flip: sotto carico simile, qualunque operazione del ponte che
 richieda una listing hc puo' degradare; e' ambiente, non codice nuovo.
+
+## Monitor 101 finestra allargata (2026-12-27, minix)
+
+Il maintainer ha approvato l'aumento: interval 600, retry_interval 120,
+maxretries 3 (prima 60 e 2). DOWN dopo 960s (~16 min), copre la pausa di
+cron su cold boot (~15 min) con ~66s di margine. Applicato da minix su
+kuma.db (backup pre-apply-20261227-104123), verificato UP post-restart.
+Nota: i due campi non sono gestiti dal registry kuma del repo; la
+modifica vive solo in kuma.db.
