@@ -319,3 +319,29 @@ async def test_underflow_warning_logs_once_per_cooldown(monkeypatch) -> None:
         monkeypatch.setattr(_time, "monotonic", lambda: real_monotonic() + 31.0)
         mq._track_window_done(100, "@x")  # aged out: logs again
         assert warn.call_count == 2
+
+
+async def test_put_in_the_wake_gap_re_parks_the_waiter() -> None:
+    """A put between the settle and the waiter's wake must re-park it.
+
+    Reproduces the interleaving the seventh review round drove empirically:
+    the done side pops the event before setting it, so the put finds no
+    event to clear; without the count re-check the waiter returns with
+    the ledger back at 1.
+    """
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+
+    mq._track_window_put(100, "@5")
+    waiter = asyncio.create_task(mq.wait_window_drained(100, "@5"))
+    await asyncio.sleep(0.05)  # parked on the event
+    # No yield between these two: the wake scheduled by event.set() must
+    # not run before the gap put lands, which is the whole interleaving.
+    mq._track_window_done(100, "@5")  # event popped, set; wake scheduled
+    mq._track_window_put(100, "@5")  # the gap: no event to clear
+
+    await asyncio.sleep(0.05)
+    assert not waiter.done(), "the put in the wake gap must re-park the waiter"
+
+    mq._track_window_done(100, "@5")
+    await asyncio.wait_for(waiter, timeout=0.5)

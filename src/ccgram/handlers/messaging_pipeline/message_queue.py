@@ -117,7 +117,9 @@ def _window_ledger_key(window_id: str | None) -> str:
     # and its settle moves the decrement to the new key, leaving a phantom
     # count on the dead one and one throttled underflow warning; the task
     # dataclasses are frozen+slots, so capturing the key on the task has
-    # no cheap sound form. The phantom is not inert forever: the redirect
+    # no cheap sound form. The twin on the wait side is an EARLY keyboard:
+    # content counted under the old resolution while the wait keys the new
+    # one returns instantly. The phantom is not inert forever: the redirect
     # is eventually pruned as stale and a tmux restart can reuse the id,
     # so a question in the reused window would wait the cap once and log
     # "Question window still draining" until the process restarts. The
@@ -200,7 +202,18 @@ async def wait_window_drained(user_id: int, window_id: str | None) -> None:
     if event is None:
         event = asyncio.Event()
         _window_drained_events[(user_id, key)] = event
-    await event.wait()
+    # Loop with a count re-check: the done side pops the event before
+    # setting it, so a put landing between the settle and this waiter's
+    # resumption finds no event to clear. Without the re-check the waiter
+    # would wake from the already-set event while fresh work is still
+    # outstanding (the stdlib Queue.join this replaces is immune because
+    # its put clears the finished event and join loops on the count).
+    while _window_unfinished.get(user_id, {}).get(key, 0) > 0:
+        event = _window_drained_events.get((user_id, key))
+        if event is None:
+            event = asyncio.Event()
+            _window_drained_events[(user_id, key)] = event
+        await event.wait()
 
 
 _queue_workers: dict[int, asyncio.Task[None]] = {}
