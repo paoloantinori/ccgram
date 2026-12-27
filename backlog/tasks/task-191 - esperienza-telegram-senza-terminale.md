@@ -85,3 +85,17 @@ Implementato con i gate completi (/simplify, code-review high, 10339 test verdi 
 1. Tocco dal vivo di un bottone di dialogo (Gap B) a carico normale del Mac. Il tentativo del 24/12 e' fallito per timeout del callback con load 81-90 (dettaglio in TASK-190). Lo fa il maintainer dal telefono: e' anche la prova d'uso del criterio 1 di TASK-77.
 2. Giudizio del maintainer sul menu nuovo (Gap A) in uso reale.
 3. Deploy di f0fb3fd2 e 98d5ad60 su bird.
+
+## Gap B implementato (2026-12-25) e verificato dal vivo (2026-12-26)
+
+Deploy su entrambi i ponti Mac (dev258, ramo pr/interactive-join-window,
+commit e0a5f90b del fork). Verifica dal vivo nel gruppo pilota: la vista
+advisory mostra i tasti di navigazione e i bottoni espliciti del dialogo
+di fiducia; il click Yes ha sbloccato la sessione e la risposta e'
+arrivata in telegram. Ulteriore verifica con AskUserQuestion su un'altra
+cartella: stessa copertura. Il maintainer puo' rispondere dal telefono
+come prova finale di usabilita'.
+
+Il Gate A (menu sempre con preselezione mru) e' implementato nello
+stesso deploy: l'istruzione nuda non lancia piu' silenziosamente sulla
+cartella ricordata, ricade nel menu (test wired di regressione incluso).
