@@ -348,3 +348,21 @@ async def test_put_in_the_wake_gap_re_parks_the_waiter() -> None:
 
     mq._track_window_done(100, "@5")
     await asyncio.wait_for(waiter, timeout=0.5)
+
+
+async def test_prune_sweep_releases_a_parked_waiter() -> None:
+    """Sweeping a pruned alias must wake waiters, not strand them."""
+    from ccgram import window_resolver
+
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+
+    mq._track_window_put(100, "@dead")  # phantom on the alias
+    waiter = asyncio.create_task(mq.wait_window_drained(100, "@dead"))
+    await asyncio.sleep(0.05)
+    assert not waiter.done()
+
+    window_resolver._alias_pruned_callbacks[-1](["@dead"])
+
+    await asyncio.wait_for(waiter, timeout=0.5)
+    assert 100 not in mq._window_unfinished

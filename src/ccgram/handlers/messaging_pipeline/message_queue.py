@@ -114,22 +114,13 @@ def _window_ledger_key(window_id: str | None) -> str:
     # wait keys the canonical one: resolve here so every put, settle and
     # wait share one namespace, also across a superseded-alias window.
     # Residual, accepted: an alias redirect landing between a task's put
-    # and its settle moves the decrement to the new key, leaving a phantom
-    # count on the dead one and one throttled underflow warning; the task
-    # dataclasses are frozen+slots, so capturing the key on the task has
-    # no cheap sound form. The twin on the wait side is an EARLY keyboard:
-    # content counted under the old resolution while the wait keys the new
-    # one returns instantly. The phantom is not inert forever: the redirect
-    # is eventually pruned as stale and a tmux restart can reuse the id,
-    # so a question in the reused window would wait the cap once and log
-    # "Question window still draining" until the process restarts. The
-    # chain (mid-task redirect AND prune AND id reuse) is rare and the
-    # warning names the window; the sweep belongs in the prune site if it
-    # prune site now sweeps the ledger through the resolver's observer
-    # hook, so the phantom cannot outlive its redirect; what remains is
-    # only the put-to-settle drift itself (throttled underflow warning)
-    # and the wait-side early-keyboard twin above.
-    # add.
+    # and its settle moves the decrement to the new key; the prune site
+    # sweeps the stranded phantom through the resolver's observer hook,
+    # so it cannot outlive its redirect or poison a reused id. What
+    # remains is only the drift itself (one throttled underflow warning)
+    # and the wait-side twin: content counted under the old resolution
+    # while the wait keys the new one returns early, rendering the
+    # keyboard ahead of that still-queued content.
     return resolve_window_alias(window_id or "")
 
 
@@ -167,7 +158,11 @@ def _discard_pruned_alias_keys(pruned: list[str]) -> None:
         bucket = _window_unfinished[user_id]
         for key in [k for k in bucket if k in dead]:
             bucket.pop(key, None)
-            _window_drained_events.pop((user_id, key), None)
+            event = _window_drained_events.pop((user_id, key), None)
+            if event is not None:
+                # Release parked waiters: the count is gone with the key,
+                # so their re-check loop observes zero and returns.
+                event.set()
             _window_underflow_log_last_at.pop((user_id, key), None)
         if not bucket:
             _window_unfinished.pop(user_id, None)
