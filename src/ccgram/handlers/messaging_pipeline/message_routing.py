@@ -27,7 +27,11 @@ from ..interactive import (
 )
 from ..response_builder import build_response_parts
 from ..telegram_origin import consume_telegram_injection
-from .message_queue import enqueue_content_message, get_or_create_queue
+from .message_queue import (
+    enqueue_content_message,
+    get_or_create_queue,
+    wait_window_drained,
+)
 
 logger = structlog.get_logger()
 
@@ -236,9 +240,15 @@ async def handle_new_message(msg: NewMessage, client: TelegramClient) -> None:  
             # get_or_create_queue also creates the worker if missing. The
             # worker catches every exception and always calls task_done, so
             # in practice it only exits via cancellation (e.g. shutdown).
-            queue = get_or_create_queue(client, user_id)
+            get_or_create_queue(client, user_id)
             try:
-                await asyncio.wait_for(queue.join(), _INTERACTIVE_QUEUE_JOIN_TIMEOUT_S)
+                # Wait only this window's work (issue #432): the keyboard
+                # must render after the question's own topic's queued
+                # messages, while other topics' backlogs keep flowing.
+                await asyncio.wait_for(
+                    wait_window_drained(user_id, window_id),
+                    _INTERACTIVE_QUEUE_JOIN_TIMEOUT_S,
+                )
             except asyncio.TimeoutError:
                 logger.warning(
                     "Delivery queue still draining before interactive UI; "

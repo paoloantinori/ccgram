@@ -1,0 +1,128 @@
+"""Window-scoped interactive wait (issue #432).
+
+The question keyboard must render after its own window's queued messages,
+without waiting for the user's other topics: the per-window ledger mirrors
+the queue's puts and settles, and the interactive path waits on it instead
+of the whole-user queue.join().
+"""
+
+import asyncio
+
+from ccgram.handlers.messaging_pipeline import message_queue as mq
+
+
+class TestWaitWindowDrained:
+    def setup_method(self) -> None:
+        mq._window_unfinished.clear()
+        mq._window_drained_events.clear()
+
+    async def test_foreign_window_backlog_does_not_block(self) -> None:
+        mq._track_window_put(100, "@foreign")
+
+        await asyncio.wait_for(mq.wait_window_drained(100, "@mine"), timeout=0.5)
+
+    async def test_same_window_work_delays_until_settled(self) -> None:
+        mq._track_window_put(100, "@mine")
+        waiter = asyncio.create_task(mq.wait_window_drained(100, "@mine"))
+        await asyncio.sleep(0.1)
+        assert not waiter.done(), "same-window work must delay the wait"
+
+        mq._track_window_done(100, "@mine")
+        await asyncio.wait_for(waiter, timeout=0.5)
+
+    async def test_never_seen_window_returns_immediately(self) -> None:
+        await asyncio.wait_for(mq.wait_window_drained(100, "@never"), timeout=0.5)
+
+    async def test_multiple_puts_need_matching_settles(self) -> None:
+        for _ in range(3):
+            mq._track_window_put(100, "@mine")
+        mq._track_window_done(100, "@mine")
+        mq._track_window_done(100, "@mine")
+
+        waiter = asyncio.create_task(mq.wait_window_drained(100, "@mine"))
+        await asyncio.sleep(0.1)
+        assert not waiter.done()
+
+        mq._track_window_done(100, "@mine")
+        await asyncio.wait_for(waiter, timeout=0.5)
+
+
+async def test_enqueue_to_settle_round_trip_drains_the_window(
+    monkeypatch,
+) -> None:
+    """Wired-path proof: real enqueue, worker settle, merge included.
+
+    A dropped settle in any wired loop would leave the ledger positive and
+    only surface as a 90 s interactive wait in production; this catches it
+    in the suite.
+    """
+    from unittest.mock import MagicMock
+
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+    mq._message_queues.clear()
+    mq._queue_workers.clear()
+    mq._queue_locks.clear()
+    mq._message_queues[100] = asyncio.Queue()
+    mq._queue_locks[100] = asyncio.Lock()
+    # Land the enqueues: without a live window and a router binding the
+    # ghost-window gate skips them and the test would pass vacuously.
+    monkeypatch.setattr(mq, "_is_ghost_window_task_at_enqueue", lambda _: False)
+    monkeypatch.setattr(mq, "is_window_live", lambda _: True)
+
+    client = MagicMock()
+    worker = asyncio.create_task(mq._message_queue_worker(client, 100))
+    try:
+        # Sends fail against the mock client; the worker settles every
+        # task regardless, which is exactly the ledger path under test.
+        await mq.enqueue_content_message(
+            client,
+            100,
+            "@mine",
+            ("part one",),
+            thread_id=42,
+            content_type="text",
+        )
+        await mq.enqueue_content_message(
+            client,
+            100,
+            "@mine",
+            ("part two",),
+            thread_id=42,
+            content_type="text",
+        )
+        await asyncio.wait_for(mq.wait_window_drained(100, "@mine"), timeout=2.0)
+        assert mq._window_unfinished.get(100, {}).get("@mine", 0) == 0
+    finally:
+        worker.cancel()
+        import contextlib
+
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+        await mq.shutdown_workers()
+
+
+async def test_put_after_drain_reblocks_until_settled() -> None:
+    """A put during or after a wait must re-arm it (issue #432).
+
+    Guards the clear() in _track_window_put: without it a waiter arriving
+    after a drain would find a stale set event and return early, letting
+    the keyboard overtake content enqueued moments later.
+    """
+    mq._window_unfinished.clear()
+    mq._window_drained_events.clear()
+    try:
+        mq._track_window_put(100, "@mine")
+        mq._track_window_done(100, "@mine")
+        await asyncio.wait_for(mq.wait_window_drained(100, "@mine"), timeout=0.5)
+
+        mq._track_window_put(100, "@mine")
+        waiter = asyncio.create_task(mq.wait_window_drained(100, "@mine"))
+        await asyncio.sleep(0.1)
+        assert not waiter.done(), "a new put must re-block the wait"
+
+        mq._track_window_done(100, "@mine")
+        await asyncio.wait_for(waiter, timeout=0.5)
+    finally:
+        mq._window_unfinished.clear()
+        mq._window_drained_events.clear()
