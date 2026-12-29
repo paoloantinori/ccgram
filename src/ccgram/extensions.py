@@ -7,9 +7,12 @@ environment declare::
     main = "my_package:register"
 
 and expose ``register(api: ExtensionApi) -> None``. The core's entire
-commitment is this module plus the four integration lines documented in
-the design note; everything else a feature needs it takes through the
-``ExtensionApi`` surface or ccgram's public modules.
+commitment is this module plus its call sites: ``load_extensions`` in
+``bot.create_bot``, ``resolved_allowed_updates`` in ``main.run_bot``, the
+``emit`` calls in ``thread_router`` and ``message_queue``, and
+``apply_miniapp_routes`` in ``miniapp.server.build_app``. Everything else
+a feature needs it takes through the ``ExtensionApi`` surface or ccgram's
+public modules.
 
 Isolation rules: a broken ``register`` logs and never blocks boot; a
 listener that raises is logged and never blocks the emitting path.
@@ -41,14 +44,18 @@ _listeners: dict[str, list[Listener]] = {}
 
 @dataclass(frozen=True, slots=True)
 class MiniappContext:
-    """What a Mini App registrar may use; the bot token stays out of it.
+    """What a Mini App registrar may use.
+
+    The bot token is not handed out as a value; the token checks close
+    over it. Extensions are trusted in-process code, so this is not a
+    security boundary.
 
     ``verify_token(token)`` checks the path token alone and suits a shell
     page that carries no project data. ``authorize(token, init_data)``
     also requires Telegram initData whose user matches the token's user:
     every data route calls it. Both raise ``InvalidTokenError``.
-    ``window_cwd(window_id)`` returns the window's working directory or
-    ``None``.
+    ``window_cwd(window_id)`` returns the window's working directory, or
+    ``None`` for an unknown window or one with no working directory.
     """
 
     verify_token: Callable[[str], TokenPayload]
@@ -173,7 +180,10 @@ def apply_miniapp_routes(
 
     def _window_cwd(window_id: str) -> str | None:
         view = window_query.view_window(window_id)
-        return view.cwd if view else None
+        # WindowView.cwd is a str; "" means unset, never "the current dir".
+        if view is None or not view.cwd.strip():
+            return None
+        return view.cwd
 
     ctx = MiniappContext(
         verify_token=_verify,

@@ -82,3 +82,16 @@ def test_authorize_requires_matching_init_data():
 def test_backlog_sits_after_dashboard_in_the_panel():
     names = [n for n, _ in panel._SESSION_COMMANDS]
     assert names.index("backlog") == names.index("dashboard") + 1
+
+
+@pytest.mark.parametrize("cwd", ["", "   "])
+def test_window_cwd_is_none_for_a_window_without_a_cwd(monkeypatch, cwd):
+    monkeypatch.setattr(
+        window_query, "view_window", lambda wid: SimpleNamespace(cwd=cwd)
+    )
+    captured: list[ext.MiniappContext] = []
+    ext.ExtensionApi(lambda h: None, name="cap").register_miniapp_routes(
+        lambda app, ctx: captured.append(ctx)
+    )
+    ext.apply_miniapp_routes(web.Application(), bot_token=BOT)
+    assert captured[0].window_cwd("@1") is None
