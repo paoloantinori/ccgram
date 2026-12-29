@@ -19,11 +19,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from dataclasses import dataclass
 from importlib.metadata import entry_points
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import structlog
 from telegram.ext import BaseHandler, CallbackQueryHandler
+
+if TYPE_CHECKING:
+    from .miniapp.auth import TokenPayload
 
 logger = structlog.get_logger()
 
@@ -33,6 +37,28 @@ Listener = Callable[..., Any]
 
 _registered_update_types: set[str] = set()
 _listeners: dict[str, list[Listener]] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class MiniappContext:
+    """What a Mini App registrar may use; the bot token stays out of it.
+
+    ``verify_token(token)`` checks the path token alone and suits a shell
+    page that carries no project data. ``authorize(token, init_data)``
+    also requires Telegram initData whose user matches the token's user:
+    every data route calls it. Both raise ``InvalidTokenError``.
+    ``window_cwd(window_id)`` returns the window's working directory or
+    ``None``.
+    """
+
+    verify_token: Callable[[str], TokenPayload]
+    authorize: Callable[[str, str | None], TokenPayload]
+    window_cwd: Callable[[str], str | None]
+
+
+MiniappRegistrar = Callable[[Any, MiniappContext], None]
+
+_miniapp_registrars: list[tuple[str, MiniappRegistrar]] = []
 
 
 class ExtensionApi:
@@ -88,6 +114,15 @@ class ExtensionApi:
         """Subscribe to a core domain event (sync or async listener)."""
         _listeners.setdefault(event, []).append(listener)
 
+    def register_miniapp_routes(self, registrar: MiniappRegistrar) -> None:
+        """Add routes to the Mini App server when it is built.
+
+        ``registrar(app, ctx)`` receives the aiohttp Application and a
+        :class:`MiniappContext`. Data routes must call ``ctx.authorize``,
+        never ``ctx.verify_token`` alone.
+        """
+        _miniapp_registrars.append((self._name, registrar))
+
 
 def load_extensions(add_handler: Callable[[BaseHandler], None]) -> int:
     """Discover and register every installed extension. Returns the count.
@@ -109,6 +144,51 @@ def load_extensions(add_handler: Callable[[BaseHandler], None]) -> int:
             "no extensions loaded: a plain install dropped ccgram-ext; "
             "deploy with `uv tool install . --force --with <ccgram-ext path>`"
         )
+    return count
+
+
+def apply_miniapp_routes(
+    app: Any,
+    *,
+    bot_token: str,
+    window_cwd: Callable[[str], str | None] | None = None,
+) -> int:
+    """Run every registered Mini App registrar on ``app``. Returns the count.
+
+    Called at the end of ``miniapp.server.build_app``. A registrar that
+    raises is logged and skipped; the server still starts.
+    """
+    # Lazy: keep the seam import-light; modules that import emit load it
+    # early, before window state and the miniapp package are needed.
+    from . import window_query
+    from .miniapp.auth import authorize_api_request, verify_token
+
+    def _verify(token: str) -> TokenPayload:
+        return verify_token(token, bot_token=bot_token)
+
+    def _authorize(token: str, init_data: str | None) -> TokenPayload:
+        return authorize_api_request(
+            bot_token=bot_token, token=token, init_data=init_data
+        )
+
+    def _window_cwd(window_id: str) -> str | None:
+        view = window_query.view_window(window_id)
+        return view.cwd if view else None
+
+    ctx = MiniappContext(
+        verify_token=_verify,
+        authorize=_authorize,
+        window_cwd=window_cwd or _window_cwd,
+    )
+    count = 0
+    for name, registrar in _miniapp_registrars:
+        try:
+            registrar(app, ctx)
+            count += 1
+        except Exception:  # noqa: BLE001  # one bad registrar never blocks the server
+            logger.exception(
+                "extension miniapp routes failed", extension=name or "<unknown>"
+            )
     return count
 
 
@@ -144,3 +224,4 @@ def reset_for_testing() -> None:
     """Clear all extension state between tests."""
     _registered_update_types.clear()
     _listeners.clear()
+    _miniapp_registrars.clear()

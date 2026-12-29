@@ -52,6 +52,7 @@ _CONTROL_LABELS = {
 }
 _SESSION_COMMANDS = (
     ("dashboard", "Dashboard"),
+    ("backlog", "Backlog"),
     ("screenshot", "Screenshot"),
     ("live", "Live terminal"),
     ("panes", "Panes"),

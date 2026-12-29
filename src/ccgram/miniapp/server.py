@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
+from ..extensions import apply_miniapp_routes
 from .api import register_terminal_routes, register_transcript_routes
 from .auth import InvalidTokenError, verify_token
 
@@ -127,6 +128,7 @@ def build_app(
         pane_list=pane_list,
     )
     register_transcript_routes(app, bot_token=bot_token, reader=transcript_reader)
+    apply_miniapp_routes(app, bot_token=bot_token)
     return app
 
 
